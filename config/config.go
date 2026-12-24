@@ -32,8 +32,9 @@ type DeviceYamlConfig struct {
 
 // NewConfig returns a new decoded Config struct
 func NewConfig(configPath string) (*YamlConfig, error) {
-	// Create config structure
-	config := &YamlConfig{}
+	// Create config structure with the defaults the README documents; the
+	// decoder leaves a field alone when its key is absent.
+	config := &YamlConfig{ListenAddress: ":8080", DeviceUpdateInterval: 30}
 
 	// Open config file.
 	// gosec G304: the path is the operator-supplied -config flag. Reading an
@@ -53,6 +54,11 @@ func NewConfig(configPath string) (*YamlConfig, error) {
 	// Start YAML decoding from file
 	if err := d.Decode(&config); err != nil {
 		return nil, err
+	}
+
+	// time.NewTicker panics on an interval that is not positive.
+	if config.DeviceUpdateInterval <= 0 {
+		return nil, fmt.Errorf("deviceUpdateInterval must be at least 1 second, got %d", config.DeviceUpdateInterval)
 	}
 
 	applyCredentialDefaults(config)
