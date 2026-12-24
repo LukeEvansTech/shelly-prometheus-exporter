@@ -1,0 +1,270 @@
+package rpc
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/LukeEvansTech/shelly-prometheus-exporter/client"
+	CoverGetStatus "github.com/LukeEvansTech/shelly-prometheus-exporter/rpc/Cover.GetStatus"
+	ShellyGetConfig "github.com/LukeEvansTech/shelly-prometheus-exporter/rpc/Shelly.GetConfig"
+	ShellyGetDeviceInfo "github.com/LukeEvansTech/shelly-prometheus-exporter/rpc/Shelly.GetDeviceInfo"
+	ShellyGetStatus "github.com/LukeEvansTech/shelly-prometheus-exporter/rpc/Shelly.GetStatus"
+	SwitchGetConfig "github.com/LukeEvansTech/shelly-prometheus-exporter/rpc/Switch.GetConfig"
+	SwitchGetStatus "github.com/LukeEvansTech/shelly-prometheus-exporter/rpc/Switch.GetStatus"
+	WiFiGetStatus "github.com/LukeEvansTech/shelly-prometheus-exporter/rpc/WiFi.GetStatus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+)
+
+func TestMain(m *testing.M) {
+	ShellyGetConfig.RegisterShellyGetConfigMetrics()
+	ShellyGetStatus.RegisterShellyGetStatusMetrics()
+	ShellyGetDeviceInfo.RegisterShellyGetDeviceInfoMetrics()
+	CoverGetStatus.RegisterCoverGetStatusMetrics()
+	SwitchGetStatus.RegisterSwitchGetStatusMetrics()
+	SwitchGetConfig.RegisterSwitchGetConfigMetrics()
+	WiFiGetStatus.RegisterWiFiGetStatusMetrics()
+	os.Exit(m.Run())
+}
+
+// fakeDevice answers the RPC calls the exporter makes. Its MAC goes into every
+// reply, so tests in this package do not share series.
+type fakeDevice struct {
+	mu     sync.Mutex
+	bodies map[string]string
+	hits   map[string]int
+	host   string
+}
+
+func newFakeDevice(t *testing.T, mac string) *fakeDevice {
+	t.Helper()
+	d := &fakeDevice{hits: map[string]int{}, bodies: map[string]string{
+		"/rpc/Shelly.GetDeviceInfo": `{"id": "dev", "mac": "` + mac + `", "app": "Plus2PM", "auth_en": true}`,
+		"/rpc/Shelly.GetStatus": `{"switch:0": {}, "cover:1": {},
+			"sys": {"mac": "` + mac + `", "uptime": 42, "ram_free": 10, "ram_size": 20},
+			"wifi": {"rssi": -61, "ssid": null, "sta_ip": null}}`,
+		"/rpc/Shelly.GetConfig":      `{"sys": {"device": {"mac": "` + mac + `"}}, "cloud": {"enable": true}, "ble": {"enable": false}}`,
+		"/rpc/Switch.GetStatus?id=0": `{"id": 0, "output": true, "apower": 12.5, "aenergy": {"total": 99.5}, "temperature": {"tC": 40, "tF": 104}}`,
+		"/rpc/Switch.GetConfig?id=0": `{"id": 0, "initial_state": "on", "auto_on": true, "auto_on_delay": 60, "voltage_limit": 280, "undervoltage_limit": 90}`,
+		"/rpc/Cover.GetStatus?id=1":  `{"id": 1, "state": "open", "current_pos": 100, "pos_control": true}`,
+		"/rpc/WiFi.GetStatus":        `{"status": "got ip", "ssid": "home", "sta_ip": "192.0.2.7", "rssi": -61}`,
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		uri := r.URL.RequestURI()
+		d.hits[uri]++
+		body, ok := d.bodies[uri]
+		if !ok {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	d.host = strings.TrimPrefix(srv.URL, "http://")
+	return d
+}
+
+func (d *fakeDevice) set(uri, body string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.bodies[uri] = body
+}
+
+func (d *fakeDevice) count(uri string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.hits[uri]
+}
+
+// scrape returns the lines /metrics serves for one device.
+func scrape(mac string) string {
+	rec := httptest.NewRecorder()
+	promhttp.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	var out []string
+	for _, line := range strings.Split(rec.Body.String(), "\n") {
+		if strings.Contains(line, `device_mac="`+mac+`"`) {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n") + "\n"
+}
+
+func poll(t *testing.T, d *fakeDevice, mac string) error {
+	t.Helper()
+	c := client.NewAPIClient(d.host, "", "", time.Second)
+	return fetchAndUpdateMetrics(c, &DeviceConfig{Mac: mac, SwitchIDs: []int{0}, CoverIDs: []int{1}})
+}
+
+func TestPollExportsEveryReading(t *testing.T) {
+	const mac = "AA01"
+	d := newFakeDevice(t, mac)
+	if err := poll(t, d, mac); err != nil {
+		t.Fatal(err)
+	}
+
+	got := scrape(mac)
+	for _, want := range []string{
+		`shelly_device_auth{device_mac="AA01"} 1`,
+		`shelly_device_cloud{device_mac="AA01"} 1`,
+		`shelly_device_ble{device_mac="AA01"} 0`,
+		`shelly_system_uptime{device_mac="AA01"} 42`,
+		`shelly_system_ram{device_mac="AA01",kind="free"} 10`,
+		`shelly_system_ram{device_mac="AA01",kind="max"} 20`,
+		`shelly_system_wifi_rssi{device_mac="AA01",ssid="",sta_ip=""} -61`,
+		`shelly_switch_state{device_mac="AA01",switch_id="0"} 1`,
+		`shelly_switch_power{device_mac="AA01",switch_id="0"} 12.5`,
+		`shelly_switch_energy{device_mac="AA01",switch_id="0"} 99.5`,
+		`shelly_switch_temperature{device_mac="AA01",switch_id="0",temperature_unit="dC"} 40`,
+		`shelly_switch_temperature{device_mac="AA01",switch_id="0",temperature_unit="dF"} 104`,
+		`shelly_switch_initial_state{device_mac="AA01",switch_id="0"} 1`,
+		`shelly_switch_voltage_limit{device_mac="AA01",kind="overvoltage",switch_id="0"} 280`,
+		`shelly_switch_voltage_limit{device_mac="AA01",kind="undervoltage",switch_id="0"} 90`,
+		`shelly_cover_position{cover_id="1",device_mac="AA01"} 100`,
+		`shelly_cover_pos_control{cover_id="1",device_mac="AA01"} 1`,
+		`shelly_wifi_status{device_mac="AA01",ip="192.0.2.7",status="got ip"} 1`,
+		`shelly_wifi_rssi{device_mac="AA01"} -61`,
+	} {
+		if !strings.Contains(got, want+"\n") {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if t.Failed() {
+		t.Log(got)
+	}
+}
+
+func TestCoverStates(t *testing.T) {
+	const mac = "AA02"
+	d := newFakeDevice(t, mac)
+	for state, want := range map[string]string{
+		"closed": "0", "open": "1", "opening": "2", "closing": "2", "calibrating": "2", "stopped": "3", "new-state": "-1",
+	} {
+		d.set("/rpc/Cover.GetStatus?id=1", `{"id": 1, "state": "`+state+`"}`)
+		if err := poll(t, d, mac); err != nil {
+			t.Fatal(err)
+		}
+		if line := `shelly_cover_state{cover_id="1",device_mac="AA02"} ` + want + "\n"; !strings.Contains(scrape(mac), line) {
+			t.Errorf("state %q: want %s", state, line)
+		}
+	}
+}
+
+func TestPollReportsEachFailedCall(t *testing.T) {
+	const mac = "AA03"
+	for _, uri := range []string{
+		"/rpc/Shelly.GetDeviceInfo", "/rpc/Shelly.GetStatus", "/rpc/Shelly.GetConfig", "/rpc/Switch.GetStatus?id=0",
+		"/rpc/Switch.GetConfig?id=0", "/rpc/Cover.GetStatus?id=1", "/rpc/WiFi.GetStatus",
+	} {
+		d := newFakeDevice(t, mac)
+		d.set(uri, "not json")
+		if err := poll(t, d, mac); err == nil {
+			t.Errorf("%s: want an error", uri)
+		}
+	}
+}
+
+// eventually waits for a background poll to make ok true.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func TestRegisterDevicePollsUntilDeregistered(t *testing.T) {
+	const wifi = "/rpc/WiFi.GetStatus" // the last call of a poll
+	d := newFakeDevice(t, "AA04")
+	dm := NewDeviceManager()
+	dm.RegisterDevice(&DeviceConfig{Host: d.host}, 10*time.Millisecond)
+
+	eventually(t, "two polls", func() bool { return d.count(wifi) >= 2 })
+	if want := `shelly_switch_state{device_mac="AA04",switch_id="0"} 1`; !strings.Contains(scrape("AA04"), want) {
+		t.Errorf("missing %s", want)
+	}
+
+	infoCalls := func() int { return d.count("/rpc/Shelly.GetDeviceInfo") }
+	dm.DeregisterDevice(d.host)
+	time.Sleep(50 * time.Millisecond) // let a poll that had already started finish
+	before := infoCalls()
+	time.Sleep(50 * time.Millisecond)
+	if after := infoCalls(); after != before {
+		t.Errorf("still polling after DeregisterDevice: %d more calls", after-before)
+	}
+}
+
+func TestRegisterDeviceIgnoresADuplicateHost(t *testing.T) {
+	d := newFakeDevice(t, "AA05")
+	dm := NewDeviceManager()
+	t.Cleanup(dm.DeregisterAll)
+	dm.RegisterDevice(&DeviceConfig{Host: d.host}, time.Hour)
+	dm.RegisterDevice(&DeviceConfig{Host: d.host}, time.Hour)
+
+	eventually(t, "the device to be identified", func() bool { return d.count("/rpc/Shelly.GetStatus") > 0 })
+	time.Sleep(50 * time.Millisecond) // time for a second loop to show itself
+	if n := d.count("/rpc/Shelly.GetDeviceInfo"); n != 1 {
+		t.Errorf("device identified %d times, want 1", n)
+	}
+}
+
+// The delay is a label, so changing it must replace the series, not add one.
+func TestChangedAutoDelayLeavesOneSeries(t *testing.T) {
+	const mac = "AA06"
+	d := newFakeDevice(t, mac)
+	for _, delay := range []string{"60", "90"} {
+		d.set("/rpc/Switch.GetConfig?id=0", `{"id": 0, "auto_on": true, "auto_on_delay": `+delay+`, "auto_off": true, "auto_off_delay": `+delay+`}`)
+		if err := poll(t, d, mac); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := scrape(mac)
+	for _, name := range []string{"shelly_switch_auto_on{", "shelly_switch_auto_off{"} {
+		if n := strings.Count(got, name); n != 1 {
+			t.Errorf("%d series of %s, want 1", n, name)
+		}
+		if want := name + `delay="90.000000",device_mac="AA06",switch_id="0"} 1`; !strings.Contains(got, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
+
+// After a power cut the exporter is often up before the plugs are.
+func TestDeviceThatIsDownAtStartIsPickedUpLater(t *testing.T) {
+	d := newFakeDevice(t, "AA07")
+	const status = "/rpc/Shelly.GetStatus" // the second of the two start-up calls
+	body := d.bodies[status]
+	d.set(status, "not ready")
+	dm := NewDeviceManager()
+	t.Cleanup(dm.DeregisterAll)
+	dm.RegisterDevice(&DeviceConfig{Host: d.host}, 10*time.Millisecond)
+	eventually(t, "a failed attempt", func() bool { return d.count(status) > 0 })
+
+	d.set(status, body)
+	eventually(t, "a poll that reaches the switch", func() bool { return d.count("/rpc/Switch.GetStatus?id=0") > 0 })
+}
+
+// main registers every device before it serves /metrics and /health.
+func TestSilentDeviceDoesNotHoldUpStart(t *testing.T) {
+	d := newFakeDevice(t, "AA08")
+	dm := NewDeviceManager()
+	t.Cleanup(dm.DeregisterAll)
+
+	d.mu.Lock() // the fake device accepts the connection but does not answer
+	start := time.Now()
+	dm.RegisterDevice(&DeviceConfig{Host: d.host}, time.Hour)
+	took := time.Since(start)
+	d.mu.Unlock()
+
+	if took > 5*time.Second {
+		t.Errorf("RegisterDevice waited %s for a silent device", took)
+	}
+}

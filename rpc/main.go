@@ -45,32 +45,15 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 	apiClient := client.NewAPIClient(device.Host, device.Username, device.Password, 10*time.Second)
 	ctx, cancel := context.WithCancel(context.Background())
 
-	// Initialize device type
-	info, err := ShellyGetDeviceInfo.UpdateShellyGetDeviceInfoMetrics(apiClient)
-	if err != nil {
-		slog.Error("Failed to register device (unreachable)", slog.Any("error", err), slog.String("host", device.Host))
-		cancel()
-		return
-	}
-	device.Type = info.App
-	device.Mac = info.Mac
-	device.Profile = info.Profile
-
-	// Discover available components from Shelly.GetStatus keys
-	switchIDs, coverIDs, err := apiClient.DiscoverComponents()
-	if err != nil {
-		slog.Error("Failed to discover components", slog.Any("error", err), slog.String("host", device.Host))
-		cancel()
-		return
-	}
-	device.SwitchIDs = switchIDs
-	device.CoverIDs = coverIDs
-
 	// Save the cancel function to stop the goroutine later.
 	dm.devices[device.Host] = cancel
 
 	// Start fetching metrics periodically
 	go func() {
+		// Off the caller's goroutine, so a silent device cannot hold up the HTTP
+		// server. A device that is down now is identified on a later tick.
+		identified := identify(apiClient, device) == nil
+
 		ticker := time.NewTicker(updateInterval)
 		defer ticker.Stop()
 
@@ -80,6 +63,16 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 				slog.Info("Stopping metrics update loop", slog.String("host", device.Host))
 				return
 			case <-ticker.C:
+				// select picks at random when a tick and the cancel are both ready.
+				if ctx.Err() != nil {
+					return
+				}
+				if !identified {
+					if identify(apiClient, device) != nil {
+						continue
+					}
+					identified = true
+				}
 				err := fetchAndUpdateMetrics(apiClient, device)
 				if err != nil {
 					slog.Error("Error fetching metrics", slog.Any("error", err), slog.String("host", device.Host))
@@ -87,6 +80,30 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 			}
 		}
 	}()
+}
+
+// identify reads what the device is and which components it has. It logs a
+// failure itself, since both callers just try again on the next tick.
+func identify(apiClient *client.APIClient, device *DeviceConfig) error {
+	info, err := ShellyGetDeviceInfo.UpdateShellyGetDeviceInfoMetrics(apiClient)
+	if err != nil {
+		slog.Error("Failed to identify device (unreachable), will retry", slog.Any("error", err), slog.String("host", device.Host))
+		return err
+	}
+
+	// Discover available components from Shelly.GetStatus keys
+	switchIDs, coverIDs, err := apiClient.DiscoverComponents()
+	if err != nil {
+		slog.Error("Failed to discover components, will retry", slog.Any("error", err), slog.String("host", device.Host))
+		return err
+	}
+
+	device.Type = info.App
+	device.Mac = info.Mac
+	device.Profile = info.Profile
+	device.SwitchIDs = switchIDs
+	device.CoverIDs = coverIDs
+	return nil
 }
 
 // DeregisterDevice stops the metrics update loop for a device.

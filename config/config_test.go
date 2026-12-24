@@ -103,3 +103,41 @@ func TestNewConfigRejectsDuplicateKey(t *testing.T) {
 		t.Fatal("expected a decode error for a duplicate key, got nil")
 	}
 }
+
+func TestNewConfigReadErrors(t *testing.T) {
+	if _, err := NewConfig(filepath.Join(t.TempDir(), "missing.yml")); err == nil {
+		t.Error("missing file: want an error")
+	}
+	if _, err := NewConfig(writeConfig(t, "devices: [")); err == nil {
+		t.Error("invalid YAML: want an error")
+	}
+}
+
+func TestValidateConfigPath(t *testing.T) {
+	if err := ValidateConfigPath(writeConfig(t, "debug: true\n")); err != nil {
+		t.Errorf("regular file: %v", err)
+	}
+	if err := ValidateConfigPath(t.TempDir()); err == nil {
+		t.Error("directory: want an error")
+	}
+}
+
+// The README documents these defaults. Without them an omitted interval was 0,
+// which panics time.NewTicker, and an omitted address listened on port 80.
+func TestNewConfigAppliesDocumentedDefaults(t *testing.T) {
+	cfg, err := NewConfig(writeConfig(t, "devices:\n  - host: 192.0.2.1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DeviceUpdateInterval != 30 || cfg.ListenAddress != ":8080" {
+		t.Errorf("interval = %d, address = %q; want 30 and :8080", cfg.DeviceUpdateInterval, cfg.ListenAddress)
+	}
+}
+
+func TestNewConfigRejectsANonPositiveInterval(t *testing.T) {
+	for _, interval := range []string{"0", "-5"} {
+		if _, err := NewConfig(writeConfig(t, "deviceUpdateInterval: "+interval+"\n")); err == nil {
+			t.Errorf("deviceUpdateInterval %s: want an error", interval)
+		}
+	}
+}

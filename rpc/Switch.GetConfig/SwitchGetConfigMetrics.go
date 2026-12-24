@@ -4,13 +4,14 @@ import (
 	"fmt"
 
 	"github.com/LukeEvansTech/shelly-prometheus-exporter/client"
+	"github.com/LukeEvansTech/shelly-prometheus-exporter/labelset"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 type SwitchGetConfig struct {
 	InitialState         *prometheus.GaugeVec
-	AutoOn               *prometheus.GaugeVec
-	AutoOff              *prometheus.GaugeVec
+	AutoOn               *labelset.Gauge
+	AutoOff              *labelset.Gauge
 	RecoverVoltageErrors *prometheus.GaugeVec
 	PowerLimit           *prometheus.GaugeVec
 	VoltageLimit         *prometheus.GaugeVec
@@ -27,18 +28,18 @@ func RegisterSwitchGetConfigMetrics() {
 			Name:      "initial_state",
 			Help:      "Initial state of the switch after power loss",
 		}, []string{"device_mac", "switch_id"}),
-		AutoOn: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		AutoOn: labelset.New(prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "shelly",
 			Subsystem: "switch",
 			Name:      "auto_on",
 			Help:      "Auto on behavior of switch",
-		}, []string{"device_mac", "switch_id", "delay"}),
-		AutoOff: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		}, []string{"device_mac", "switch_id", "delay"})),
+		AutoOff: labelset.New(prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "shelly",
 			Subsystem: "switch",
 			Name:      "auto_off",
 			Help:      "Auto off behavior of switch",
-		}, []string{"device_mac", "switch_id", "delay"}),
+		}, []string{"device_mac", "switch_id", "delay"})),
 		RecoverVoltageErrors: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "shelly",
 			Subsystem: "switch",
@@ -100,8 +101,9 @@ func (m *SwitchGetConfig) UpdateMetrics(status client.SwitchGetConfigResponse, d
 		m.InitialState.WithLabelValues(deviceMac, switchID).Set(2)
 	}
 
-	m.AutoOn.WithLabelValues(deviceMac, switchID, fmt.Sprintf("%f", status.AutoOnDelay)).Set(boolToFloat64(status.AutoOn))
-	m.AutoOff.WithLabelValues(deviceMac, switchID, fmt.Sprintf("%f", status.AutoOffDelay)).Set(boolToFloat64(status.AutoOff))
+	key := deviceMac + "/" + switchID
+	m.AutoOn.Set(key, boolToFloat64(status.AutoOn), deviceMac, switchID, fmt.Sprintf("%f", status.AutoOnDelay))
+	m.AutoOff.Set(key, boolToFloat64(status.AutoOff), deviceMac, switchID, fmt.Sprintf("%f", status.AutoOffDelay))
 	m.RecoverVoltageErrors.WithLabelValues(deviceMac, switchID).Set(boolToFloat64(status.AutorecoverVoltageErrors))
 	m.PowerLimit.WithLabelValues(deviceMac, switchID).Set(float64(status.PowerLimit))
 	m.VoltageLimit.WithLabelValues(deviceMac, switchID, "overvoltage").Set(float64(status.VoltageLimit))
