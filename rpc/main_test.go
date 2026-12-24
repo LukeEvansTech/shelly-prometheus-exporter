@@ -235,3 +235,18 @@ func TestChangedAutoDelayLeavesOneSeries(t *testing.T) {
 		}
 	}
 }
+
+// After a power cut the exporter is often up before the plugs are.
+func TestDeviceThatIsDownAtStartIsPickedUpLater(t *testing.T) {
+	d := newFakeDevice(t, "AA07")
+	const status = "/rpc/Shelly.GetStatus" // the second of the two start-up calls
+	body := d.bodies[status]
+	d.set(status, "not ready")
+	dm := NewDeviceManager()
+	t.Cleanup(dm.DeregisterAll)
+	device := &DeviceConfig{Host: d.host}
+	dm.RegisterDevice(device, 10*time.Millisecond)
+
+	d.set(status, body)
+	eventually(t, "a poll that reaches the switch", func() bool { return d.count("/rpc/Switch.GetStatus?id=0") > 0 })
+}
