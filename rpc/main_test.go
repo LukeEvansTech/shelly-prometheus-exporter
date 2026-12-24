@@ -213,3 +213,25 @@ func TestRegisterDeviceIgnoresADuplicateHost(t *testing.T) {
 		t.Errorf("device identified %d times, want 1", n)
 	}
 }
+
+// The delay is a label, so changing it must replace the series, not add one.
+func TestChangedAutoDelayLeavesOneSeries(t *testing.T) {
+	const mac = "AA06"
+	d := newFakeDevice(t, mac)
+	for _, delay := range []string{"60", "90"} {
+		d.set("/rpc/Switch.GetConfig?id=0", `{"id": 0, "auto_on": true, "auto_on_delay": `+delay+`, "auto_off": true, "auto_off_delay": `+delay+`}`)
+		if err := poll(t, d, mac); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := scrape(mac)
+	for _, name := range []string{"shelly_switch_auto_on{", "shelly_switch_auto_off{"} {
+		if n := strings.Count(got, name); n != 1 {
+			t.Errorf("%d series of %s, want 1", n, name)
+		}
+		if want := name + `delay="90.000000",device_mac="AA06",switch_id="0"} 1`; !strings.Contains(got, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
