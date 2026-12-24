@@ -103,3 +103,21 @@ func TestNewConfigRejectsDuplicateKey(t *testing.T) {
 		t.Fatal("expected a decode error for a duplicate key, got nil")
 	}
 }
+
+func TestNewConfigReadErrors(t *testing.T) {
+	if _, err := NewConfig(filepath.Join(t.TempDir(), "missing.yml")); err == nil {
+		t.Error("missing file: want an error")
+	}
+	if _, err := NewConfig(writeConfig(t, "devices: [")); err == nil {
+		t.Error("invalid YAML: want an error")
+	}
+}
+
+func TestValidateConfigPath(t *testing.T) {
+	if err := ValidateConfigPath(writeConfig(t, "debug: true\n")); err != nil {
+		t.Errorf("regular file: %v", err)
+	}
+	if err := ValidateConfigPath(t.TempDir()); err == nil {
+		t.Error("directory: want an error")
+	}
+}

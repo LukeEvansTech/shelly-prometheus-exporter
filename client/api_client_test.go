@@ -3,6 +3,7 @@ package client
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,5 +139,108 @@ func TestFetchDataWrongPasswordSurfacesError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "401") {
 		t.Fatalf("expected a 401 error, got: %v", err)
+	}
+}
+
+// serve answers each path with a fixed body; anything else is a 404.
+func serve(t *testing.T, bodies map[string]string) *APIClient {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := bodies[r.URL.RequestURI()]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), "", "", time.Second)
+}
+
+func TestFetchDataErrors(t *testing.T) {
+	c := serve(t, map[string]string{"/rpc/broken": `{"id":`, "/rpc/wrong-type": `{"id":"one"}`})
+	for _, path := range []string{"/rpc/missing", "/rpc/broken", "/rpc/wrong-type"} {
+		var out struct {
+			ID int `json:"id"`
+		}
+		if err := c.FetchData(path, &out); err == nil {
+			t.Errorf("%s: want an error, got %+v", path, out)
+		}
+	}
+
+	c.BaseURL = "127.0.0.1:0"
+	if err := c.FetchData("/rpc/any", &struct{}{}); err == nil {
+		t.Error("unreachable device: want an error")
+	}
+}
+
+// A device forgets its nonces when it reboots. The client must answer the new
+// challenge, with the request counter back at 1.
+func TestFetchDataAnswersANewChallengeAfterReboot(t *testing.T) {
+	nonce := "before"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		if !validDigest(auth, r.Method, "shelly", nonce, "admin", "secret") {
+			w.Header().Set("WWW-Authenticate", `Digest qop="auth", realm="shelly", nonce="`+nonce+`", algorithm=SHA-256`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"nc":"` + parseDigestHeader(auth)["nc"] + `"}`))
+	}))
+	defer srv.Close()
+	c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), "admin", "secret", time.Second)
+
+	for _, step := range []struct{ nonce, wantNC string }{
+		{"before", "00000001"}, {"before", "00000002"}, {"after", "00000001"},
+	} {
+		nonce = step.nonce
+		var out struct{ NC string }
+		if err := c.FetchData("/rpc/x", &out); err != nil {
+			t.Fatalf("nonce %q: %v", step.nonce, err)
+		}
+		if out.NC != step.wantNC {
+			t.Errorf("nonce %q: nc = %s, want %s", step.nonce, out.NC, step.wantNC)
+		}
+	}
+}
+
+func TestSetChallengeRejectsUnusableHeaders(t *testing.T) {
+	for _, header := range []string{"", `Basic realm="shelly"`, `Digest realm="shelly"`, `Digest nonce="abc"`} {
+		if err := NewAPIClient("h", "u", "p", time.Second).setChallenge(header); err == nil {
+			t.Errorf("header %q: want an error", header)
+		}
+	}
+}
+
+func TestDiscoverComponents(t *testing.T) {
+	c := serve(t, map[string]string{"/rpc/Shelly.GetStatus": `{
+		"switch:10": {}, "switch:2": {}, "cover:0": {}, "input:0": {}, "sys": {}, "switch:x": {}, "xswitch:1": {}}`})
+
+	switches, covers, err := c.DiscoverComponents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(switches, []int{2, 10}) || !slices.Equal(covers, []int{0}) {
+		t.Errorf("switches = %v, covers = %v; want [2 10] and [0]", switches, covers)
+	}
+}
+
+func TestShellyGetConfigReadsNumberedComponents(t *testing.T) {
+	c := serve(t, map[string]string{"/rpc/Shelly.GetConfig": `{
+		"input:0": {"id": 0, "type": "switch"},
+		"switch:1": {"id": 1, "in_mode": "follow", "auto_off_delay": 1.5},
+		"sys": {"device": {"mac": "AABB"}},
+		"script:1": {"id": 1}}`})
+
+	var got ShellyGetConfigResponse
+	if err := c.FetchData("/rpc/Shelly.GetConfig", &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Inputs["input:0"].Type != "switch" || got.Switches["switch:1"].AutoOffDelay != 1.5 || got.Sys.Device.MAC != "AABB" {
+		t.Errorf("config not decoded: %+v", got)
+	}
+
+	if err := got.UnmarshalJSON([]byte(`{"switch:0": []}`)); err == nil {
+		t.Error("a malformed switch must be an error")
 	}
 }

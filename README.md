@@ -137,6 +137,14 @@ once and every device authenticates as `admin`.
 | Shelly 1 Mini Gen3                                       | `Mini1G3`    | Supported (upstream)              |
 | All other Gen2/Gen3/Gen4 with switch or cover components | Any          | Should work via dynamic discovery |
 
+## Running the tests
+
+The tests run offline: a local HTTP server stands in for each Shelly, so they need no device or password.
+
+```bash
+go test ./...
+```
+
 ## License
 
 This project is licensed under the MIT License. See the `LICENSE` file for details.
