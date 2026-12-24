@@ -184,13 +184,12 @@ func TestRegisterDevicePollsUntilDeregistered(t *testing.T) {
 	const wifi = "/rpc/WiFi.GetStatus" // the last call of a poll
 	d := newFakeDevice(t, "AA04")
 	dm := NewDeviceManager()
-	device := &DeviceConfig{Host: d.host}
-	dm.RegisterDevice(device, 10*time.Millisecond)
+	dm.RegisterDevice(&DeviceConfig{Host: d.host}, 10*time.Millisecond)
 
-	if device.Mac != "AA04" || device.Type != "Plus2PM" {
-		t.Errorf("device not identified: %+v", device)
-	}
 	eventually(t, "two polls", func() bool { return d.count(wifi) >= 2 })
+	if want := `shelly_switch_state{device_mac="AA04",switch_id="0"} 1`; !strings.Contains(scrape("AA04"), want) {
+		t.Errorf("missing %s", want)
+	}
 
 	infoCalls := func() int { return d.count("/rpc/Shelly.GetDeviceInfo") }
 	dm.DeregisterDevice(d.host)
@@ -209,6 +208,8 @@ func TestRegisterDeviceIgnoresADuplicateHost(t *testing.T) {
 	dm.RegisterDevice(&DeviceConfig{Host: d.host}, time.Hour)
 	dm.RegisterDevice(&DeviceConfig{Host: d.host}, time.Hour)
 
+	eventually(t, "the device to be identified", func() bool { return d.count("/rpc/Shelly.GetStatus") > 0 })
+	time.Sleep(50 * time.Millisecond) // time for a second loop to show itself
 	if n := d.count("/rpc/Shelly.GetDeviceInfo"); n != 1 {
 		t.Errorf("device identified %d times, want 1", n)
 	}
@@ -244,9 +245,26 @@ func TestDeviceThatIsDownAtStartIsPickedUpLater(t *testing.T) {
 	d.set(status, "not ready")
 	dm := NewDeviceManager()
 	t.Cleanup(dm.DeregisterAll)
-	device := &DeviceConfig{Host: d.host}
-	dm.RegisterDevice(device, 10*time.Millisecond)
+	dm.RegisterDevice(&DeviceConfig{Host: d.host}, 10*time.Millisecond)
+	eventually(t, "a failed attempt", func() bool { return d.count(status) > 0 })
 
 	d.set(status, body)
 	eventually(t, "a poll that reaches the switch", func() bool { return d.count("/rpc/Switch.GetStatus?id=0") > 0 })
+}
+
+// main registers every device before it serves /metrics and /health.
+func TestSilentDeviceDoesNotHoldUpStart(t *testing.T) {
+	d := newFakeDevice(t, "AA08")
+	dm := NewDeviceManager()
+	t.Cleanup(dm.DeregisterAll)
+
+	d.mu.Lock() // the fake device accepts the connection but does not answer
+	start := time.Now()
+	dm.RegisterDevice(&DeviceConfig{Host: d.host}, time.Hour)
+	took := time.Since(start)
+	d.mu.Unlock()
+
+	if took > 5*time.Second {
+		t.Errorf("RegisterDevice waited %s for a silent device", took)
+	}
 }

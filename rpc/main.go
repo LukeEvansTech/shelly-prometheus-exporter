@@ -45,14 +45,15 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 	apiClient := client.NewAPIClient(device.Host, device.Username, device.Password, 10*time.Second)
 	ctx, cancel := context.WithCancel(context.Background())
 
-	// A device that is down now is identified on a later tick instead.
-	identified := identify(apiClient, device) == nil
-
 	// Save the cancel function to stop the goroutine later.
 	dm.devices[device.Host] = cancel
 
 	// Start fetching metrics periodically
 	go func() {
+		// Off the caller's goroutine, so a silent device cannot hold up the HTTP
+		// server. A device that is down now is identified on a later tick.
+		identified := identify(apiClient, device) == nil
+
 		ticker := time.NewTicker(updateInterval)
 		defer ticker.Stop()
 
@@ -62,6 +63,10 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 				slog.Info("Stopping metrics update loop", slog.String("host", device.Host))
 				return
 			case <-ticker.C:
+				// select picks at random when a tick and the cancel are both ready.
+				if ctx.Err() != nil {
+					return
+				}
 				if !identified {
 					if identify(apiClient, device) != nil {
 						continue
