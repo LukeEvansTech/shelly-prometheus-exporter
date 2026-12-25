@@ -17,6 +17,11 @@ import (
 	"time"
 )
 
+// maxResponseBytes is the longest device reply FetchData accepts, counted after
+// decompression. Status and config replies of a device with many components are
+// tens of KiB, so 1 MiB leaves ample room.
+const maxResponseBytes = 1 << 20
+
 type APIClient struct {
 	BaseURL  string
 	Username string
@@ -53,7 +58,8 @@ func NewAPIClient(baseURL, username, password string, timeout time.Duration) *AP
 
 // FetchData makes a GET request to the specified endpoint and parses the
 // response. When a password is configured and the device answers 401, it
-// answers the digest challenge and retries once.
+// answers the digest challenge and retries once. A reply longer than
+// maxResponseBytes is an error.
 func (c *APIClient) FetchData(endpoint string, result interface{}) error {
 	url := fmt.Sprintf("http://%s%s", c.BaseURL, endpoint)
 	slog.Info("Fetching data", slog.String("url", url))
@@ -67,7 +73,9 @@ func (c *APIClient) FetchData(endpoint string, result interface{}) error {
 	// Answer a digest challenge once, then retry, when we hold a password.
 	if resp.StatusCode == http.StatusUnauthorized && c.Password != "" {
 		challenge := resp.Header.Get("WWW-Authenticate")
-		_, _ = io.Copy(io.Discard, resp.Body) // drain so the connection can be reused
+		// Drain so the connection can be reused. When the body is longer than the
+		// limit, closing it ends the connection and the retry opens a new one.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
 		_ = resp.Body.Close()
 		if err := c.setChallenge(challenge); err != nil {
 			slog.Error("Digest auth failed", slog.String("url", url), slog.Any("error", err))
@@ -91,10 +99,16 @@ func (c *APIClient) FetchData(endpoint string, result interface{}) error {
 		return fmt.Errorf("non-200 status code: %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body) // Use io.ReadAll instead of ioutil.ReadAll
+	// Read one byte past the limit to tell a reply of exactly that size from a
+	// longer one.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		slog.Error("Failed to read response body", slog.String("url", url), slog.Any("error", err))
 		return fmt.Errorf("failed to read response body: %w", err)
+	}
+	if len(body) > maxResponseBytes {
+		slog.Error("Response body too long", slog.String("url", url), slog.Int("limit_bytes", maxResponseBytes))
+		return fmt.Errorf("response body from %s is longer than %d bytes", url, maxResponseBytes)
 	}
 
 	if err := json.Unmarshal(body, result); err != nil {
