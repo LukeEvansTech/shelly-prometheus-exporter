@@ -44,7 +44,8 @@ type digestState struct {
 
 // NewAPIClient initializes and returns a new APIClient. A non-empty
 // username/password enables Shelly Gen2 HTTP digest auth (SHA-256, qop=auth);
-// pass empty strings to talk to a device with auth disabled.
+// pass empty strings to talk to a device with auth disabled. The client does not
+// follow redirects: FetchData gets the 3xx reply itself and reports it as an error.
 func NewAPIClient(baseURL, username, password string, timeout time.Duration) *APIClient {
 	return &APIClient{
 		BaseURL:  baseURL,
@@ -52,6 +53,9 @@ func NewAPIClient(baseURL, username, password string, timeout time.Duration) *AP
 		Password: password,
 		Client: &http.Client{
 			Timeout: timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 }
@@ -59,7 +63,7 @@ func NewAPIClient(baseURL, username, password string, timeout time.Duration) *AP
 // FetchData makes a GET request to the specified endpoint and parses the
 // response. When a password is configured and the device answers 401, it
 // answers the digest challenge and retries once. A reply longer than
-// maxResponseBytes is an error.
+// maxResponseBytes is an error, and so is a redirect.
 func (c *APIClient) FetchData(endpoint string, result interface{}) error {
 	url := fmt.Sprintf("http://%s%s", c.BaseURL, endpoint)
 	slog.Info("Fetching data", slog.String("url", url))
