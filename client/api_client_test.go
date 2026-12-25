@@ -174,6 +174,70 @@ func TestFetchDataErrors(t *testing.T) {
 	}
 }
 
+func TestFetchDataLimitsResponseSize(t *testing.T) {
+	// reply returns a JSON object of exactly size bytes.
+	reply := func(size int) string {
+		const head, tail = `{"value":"`, `"}`
+		return head + strings.Repeat("x", size-len(head)-len(tail)) + tail
+	}
+	c := serve(t, map[string]string{
+		"/rpc/under": reply(maxResponseBytes - 1),
+		"/rpc/at":    reply(maxResponseBytes),
+		"/rpc/over":  reply(maxResponseBytes + 1),
+	})
+	c.Client.Timeout = 5 * time.Second
+
+	for _, path := range []string{"/rpc/under", "/rpc/at"} {
+		var out struct {
+			Value string `json:"value"`
+		}
+		if err := c.FetchData(path, &out); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
+		if out.Value == "" {
+			t.Errorf("%s: value not decoded", path)
+		}
+	}
+
+	var out map[string]any
+	err := c.FetchData("/rpc/over", &out)
+	if err == nil {
+		t.Fatal("reply over the limit: want an error")
+	}
+	if !strings.Contains(err.Error(), "longer than") {
+		t.Fatalf("reply over the limit: want a size error, got: %v", err)
+	}
+}
+
+// The body of a 401 is only drained up to the limit; the retry must still work
+// when that body is longer.
+func TestFetchDataRetriesAfterLongChallengeBody(t *testing.T) {
+	const realm, nonce, user = "shelly", "long", "admin"
+	pass := strings.Repeat("x", 12)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !validDigest(r.Header.Get("Authorization"), r.Method, realm, nonce, user, pass) {
+			w.Header().Set("WWW-Authenticate",
+				`Digest qop="auth", realm="`+realm+`", nonce="`+nonce+`", algorithm=SHA-256`)
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(strings.Repeat("x", 2*maxResponseBytes)))
+			return
+		}
+		_, _ = w.Write([]byte(`{"value":42}`))
+	}))
+	defer srv.Close()
+
+	c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), user, pass, 5*time.Second)
+	var out struct {
+		Value int `json:"value"`
+	}
+	if err := c.FetchData("/rpc/Shelly.GetStatus", &out); err != nil {
+		t.Fatalf("FetchData: %v", err)
+	}
+	if out.Value != 42 {
+		t.Fatalf("value = %d, want 42", out.Value)
+	}
+}
+
 // A device forgets its nonces when it reboots. The client must answer the new
 // challenge, with the request counter back at 1.
 func TestFetchDataAnswersANewChallengeAfterReboot(t *testing.T) {
