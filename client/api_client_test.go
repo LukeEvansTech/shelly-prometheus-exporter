@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -235,6 +236,78 @@ func TestFetchDataRetriesAfterLongChallengeBody(t *testing.T) {
 	}
 	if out.Value != 42 {
 		t.Fatalf("value = %d, want 42", out.Value)
+	}
+}
+
+// unusedServer starts a server that must receive no request, and returns its URL.
+// It would answer with valid JSON, so a client that reached it would succeed.
+func unusedServer(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request to the second server: %s %s", r.Method, r.URL.Path)
+		_, _ = w.Write([]byte(`{"value":42}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestFetchDataDoesNotFollowRedirects(t *testing.T) {
+	for _, status := range []int{
+		http.StatusMovedPermanently,
+		http.StatusFound,
+		http.StatusSeeOther,
+		http.StatusTemporaryRedirect,
+		http.StatusPermanentRedirect,
+	} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			second := unusedServer(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, second+"/rpc/Shelly.GetStatus", status)
+			}))
+			defer srv.Close()
+
+			c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), "", "", 5*time.Second)
+			var out map[string]any
+			err := c.FetchData("/rpc/Shelly.GetStatus", &out)
+			if err == nil {
+				t.Fatalf("want an error, got %v", out)
+			}
+			if !strings.Contains(err.Error(), strconv.Itoa(status)) {
+				t.Fatalf("want a %d error, got: %v", status, err)
+			}
+		})
+	}
+}
+
+// The reply to the retry after a digest challenge is treated the same way.
+func TestFetchDataDoesNotFollowRedirectAfterDigestRetry(t *testing.T) {
+	const realm, nonce, user = "shelly", "redirect", "admin"
+	pass := strings.Repeat("x", 12)
+	second := unusedServer(t)
+	var authed bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !validDigest(r.Header.Get("Authorization"), r.Method, realm, nonce, user, pass) {
+			w.Header().Set("WWW-Authenticate",
+				`Digest qop="auth", realm="`+realm+`", nonce="`+nonce+`", algorithm=SHA-256`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		authed = true
+		http.Redirect(w, r, second+"/rpc/Shelly.GetStatus", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), user, pass, 5*time.Second)
+	var out map[string]any
+	err := c.FetchData("/rpc/Shelly.GetStatus", &out)
+	if !authed {
+		t.Fatal("server never accepted a valid digest response")
+	}
+	if err == nil {
+		t.Fatalf("want an error, got %v", out)
+	}
+	if !strings.Contains(err.Error(), "302") {
+		t.Fatalf("want a 302 error, got: %v", err)
 	}
 }
 
