@@ -1,6 +1,6 @@
 # shelly-prometheus-exporter
 
-![Version: 0.2.3](https://img.shields.io/badge/Version-0.2.3-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 0.1.4](https://img.shields.io/badge/AppVersion-0.1.4-informational?style=flat-square)
+![Version: 0.2.16](https://img.shields.io/badge/Version-0.2.16-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 0.2.6](https://img.shields.io/badge/AppVersion-0.2.6-informational?style=flat-square)
 
 A Helm chart for Kubernetes
 
@@ -48,11 +48,34 @@ You can create a custom values.yaml file and pass it to the install command:
 helm install my-shelly-prometheus-exporter shelly-prometheus-exporter/shelly-prometheus-exporter -f values.yaml
 ```
 
+## Credentials from an Existing Secret
+
+The chart can take the username and password of the devices from a Secret that you create in the namespace of the release. This is the recommended way.
+
+```bash
+kubectl create secret generic shelly-credentials --from-literal=password='<your password>'
+```
+
+```yaml
+image:
+  tag: "0.4.1"
+existingSecret: shelly-credentials
+```
+
+- The exporter reads these credentials from version 0.4.0 on. The default image of this chart is older, so set `image.tag` as shown.
+- The username is optional. Without a `username` key in the Secret, the exporter uses `admin`.
+- If your Secret has other key names, set `existingSecretKeys.username` and `existingSecretKeys.password`.
+- The credentials apply to every device that has none of its own. A `username` or `password` set under `shellyexporter.devices` wins for that device, and is stored in a ConfigMap.
+- The exporter reads the Secret when it starts. After you change the Secret, restart the Deployment.
+
 ## Values
 
 | Key                              | Type   | Default                                                                                                                                                                                          | Description                                                                                                                                                                                         |
 | -------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | affinity                         | object | `{}`                                                                                                                                                                                             |                                                                                                                                                                                                     |
+| existingSecret                   | string | `""`                                                                                                                                                                                             | Name of an existing Secret with the username and password for the Shelly devices. Needs exporter 0.4.0 or later (see `image.tag`).                                                                  |
+| existingSecretKeys.password      | string | `"password"`                                                                                                                                                                                     | Key in the Secret that holds the password. The key must exist.                                                                                                                                      |
+| existingSecretKeys.username      | string | `"username"`                                                                                                                                                                                     | Key in the Secret that holds the username. The key can be missing: the exporter then uses `admin`.                                                                                                  |
 | fullnameOverride                 | string | `""`                                                                                                                                                                                             |                                                                                                                                                                                                     |
 | image.pullPolicy                 | string | `"IfNotPresent"`                                                                                                                                                                                 |                                                                                                                                                                                                     |
 | image.repository                 | string | `"ghcr.io/lukeevanstech/shelly-prometheus-exporter"`                                                                                                                                             |                                                                                                                                                                                                     |

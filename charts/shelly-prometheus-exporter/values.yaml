@@ -25,6 +25,15 @@ shellyexporter:
       # (Optional) Username for the Shelly device.
       # password:
       # (Optional) Password for the Shelly device.
+      # Both are stored in a ConfigMap. The recommended way is existingSecret below.
+
+# -- Name of an existing Secret with the username and password for the Shelly devices. Needs exporter 0.4.0 or later (see `image.tag`).
+existingSecret: ""
+existingSecretKeys:
+  # -- Key in the Secret that holds the username. The key can be missing: the exporter then uses `admin`.
+  username: username
+  # -- Key in the Secret that holds the password. The key must exist.
+  password: password
 
 # -- Configuration for the Prometheus ServiceMonitor
 serviceMonitor:
