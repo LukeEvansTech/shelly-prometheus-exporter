@@ -39,6 +39,21 @@ spec:
           args:
           - -config
           - /configs/k8s-config.yaml
+          {{- if .Values.existingSecret }}
+          env:
+            - name: SHELLY_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret | quote }}
+                  key: {{ .Values.existingSecretKeys.username | quote }}
+                  # Without this key the exporter uses its own default, "admin".
+                  optional: true
+            - name: SHELLY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret | quote }}
+                  key: {{ .Values.existingSecretKeys.password | quote }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
