@@ -107,13 +107,14 @@ func UpdateCoverGetStatusMetrics(apiClient *client.APIClient, coverID int, devic
 		return fmt.Errorf("error fetching config: %w", err)
 	}
 
-	metrics.UpdateMetrics(config, deviceMac)
+	metrics.UpdateMetrics(config, coverID, deviceMac)
 
 	return nil
 }
 
-func (m *CoverGetStatusMetrics) UpdateMetrics(status client.CoverGetStatusResponse, deviceMac string) {
-	coverID := fmt.Sprintf("%d", status.ID)
+// UpdateMetrics labels the series with id, the cover that was asked for.
+func (m *CoverGetStatusMetrics) UpdateMetrics(status client.CoverGetStatusResponse, id int, deviceMac string) {
+	coverID := fmt.Sprintf("%d", id)
 
 	switch state := status.State; state {
 	case "open":

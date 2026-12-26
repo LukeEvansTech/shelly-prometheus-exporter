@@ -69,6 +69,14 @@ The global option suits a fleet that shares one admin password and a config
 listing only hosts (e.g. one rendered by an operator): set `SHELLY_PASSWORD`
 once and every device authenticates as `admin`.
 
+### Device identity
+
+The exporter keeps the first MAC each configured host reports and uses it as `device_mac` until the exporter
+restarts. One MAC belongs to one host. A reply that does not match is not exported, and the log has an error with
+the configured host on every poll. The `switch_id` and `cover_id` labels are the IDs the exporter asked for.
+
+After you replace a device, or when devices swap addresses, restart the exporter.
+
 ### Endpoints
 
 | Path       | Description        |

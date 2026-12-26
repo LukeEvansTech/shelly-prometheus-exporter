@@ -37,20 +37,41 @@ func RegisterShellyGetDeviceInfoMetrics() {
 	)
 }
 
-// UpdateShellyGetDeviceInfoMetrics fetches device info, updates its metrics
-// and returns it. The caller uses the returned value for this device's
-// identity: every device's goroutine shares this package, so state kept here
-// would belong to whichever device answered last.
-func UpdateShellyGetDeviceInfoMetrics(apiClient *client.APIClient) (client.ShellyGetDeviceInfoResponse, error) {
+// FetchDeviceInfo asks a device what it is, without exporting the answer. The
+// caller uses the returned value for this device's identity: every device's
+// goroutine shares this package, so state kept here would belong to whichever
+// device answered last.
+func FetchDeviceInfo(apiClient *client.APIClient) (client.ShellyGetDeviceInfoResponse, error) {
 	var info client.ShellyGetDeviceInfoResponse
 	err := apiClient.FetchData("/rpc/Shelly.GetDeviceInfo", &info)
 	if err != nil {
 		return info, fmt.Errorf("error fetching config: %w", err)
 	}
 
-	metrics.UpdateMetrics(info)
-
 	return info, nil
+}
+
+// ExportDeviceInfo updates the metrics from info, whose MAC the caller has
+// checked.
+func ExportDeviceInfo(info client.ShellyGetDeviceInfoResponse) {
+	metrics.UpdateMetrics(info)
+}
+
+// UpdateShellyGetDeviceInfoMetrics fetches device info and exports it only if
+// it carries deviceMac.
+func UpdateShellyGetDeviceInfoMetrics(apiClient *client.APIClient, deviceMac string) error {
+	info, err := FetchDeviceInfo(apiClient)
+	if err != nil {
+		return err
+	}
+
+	if err := client.CheckMac(deviceMac, info.Mac); err != nil {
+		return err
+	}
+
+	ExportDeviceInfo(info)
+
+	return nil
 }
 
 func (m *ShellyGetDeviceInfoMetrics) UpdateMetrics(info client.ShellyGetDeviceInfoResponse) {

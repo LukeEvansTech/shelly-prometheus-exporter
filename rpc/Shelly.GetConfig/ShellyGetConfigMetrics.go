@@ -87,11 +87,16 @@ func RegisterShellyGetConfigMetrics() {
 	)
 }
 
-func UpdateShellyGetConfigMetrics(apiClient *client.APIClient) error {
+// UpdateShellyGetConfigMetrics exports the reply only if it carries deviceMac.
+func UpdateShellyGetConfigMetrics(apiClient *client.APIClient, deviceMac string) error {
 	var config client.ShellyGetConfigResponse
 	err := apiClient.FetchData("/rpc/Shelly.GetConfig", &config)
 	if err != nil {
 		return fmt.Errorf("error fetching config: %w", err)
+	}
+
+	if err := client.CheckMac(deviceMac, config.Sys.Device.MAC); err != nil {
+		return err
 	}
 
 	metrics.UpdateMetrics(config)

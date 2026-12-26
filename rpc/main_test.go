@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -267,4 +268,163 @@ func TestSilentDeviceDoesNotHoldUpStart(t *testing.T) {
 	if took > 5*time.Second {
 		t.Errorf("RegisterDevice waited %s for a silent device", took)
 	}
+}
+
+// Dashboards and alert rules depend on these names and labels.
+func TestDeviceKeepsItsSeries(t *testing.T) {
+	d := newFakeDevice(t, "AA09")
+	dm := NewDeviceManager()
+	t.Cleanup(dm.DeregisterAll)
+	dm.RegisterDevice(&DeviceConfig{Host: d.host}, 10*time.Millisecond)
+	eventually(t, "two polls", func() bool { return d.count("/rpc/WiFi.GetStatus") >= 2 })
+
+	var got []string
+	for _, line := range strings.Split(strings.TrimSpace(scrape("AA09")), "\n") {
+		got = append(got, line[:strings.LastIndex(line, " ")]) // drop the value
+	}
+	want := []string{
+		`shelly_device_info{app="Plus2PM",device_id="dev",device_mac="AA09",device_name="",fw_version="",model=""}`,
+		`shelly_device_auth{device_mac="AA09"}`,
+		`shelly_device_ble{device_mac="AA09"}`,
+		`shelly_device_cloud{device_mac="AA09"}`,
+		`shelly_device_cloud_server{device_mac="AA09",server=""}`,
+		`shelly_device_eth{device_mac="AA09"}`,
+		`shelly_device_eth_ipv4_mode{device_mac="AA09",mode=""}`,
+		`shelly_device_wifi_ap{device_mac="AA09"}`,
+		`shelly_device_wifi_sta{device_mac="AA09"}`,
+		`shelly_device_wifi_roaming_rssi_threshold{device_mac="AA09"}`,
+		`shelly_system_uptime{device_mac="AA09"}`,
+		`shelly_system_ram{device_mac="AA09",kind="free"}`,
+		`shelly_system_ram{device_mac="AA09",kind="max"}`,
+		`shelly_system_fs{device_mac="AA09",kind="free"}`,
+		`shelly_system_fs{device_mac="AA09",kind="max"}`,
+		`shelly_system_wifi_rssi{device_mac="AA09",ssid="",sta_ip=""}`,
+		`shelly_switch_state{device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_power{device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_voltage{device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_current{device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_frequency{device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_energy{device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_temperature{device_mac="AA09",switch_id="0",temperature_unit="dC"}`,
+		`shelly_switch_temperature{device_mac="AA09",switch_id="0",temperature_unit="dF"}`,
+		`shelly_switch_initial_state{device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_auto_on{delay="60.000000",device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_auto_off{delay="0.000000",device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_recover_volate_errors{device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_power_limit{device_mac="AA09",switch_id="0"}`,
+		`shelly_switch_voltage_limit{device_mac="AA09",kind="overvoltage",switch_id="0"}`,
+		`shelly_switch_voltage_limit{device_mac="AA09",kind="undervoltage",switch_id="0"}`,
+		`shelly_switch_current_limit{device_mac="AA09",switch_id="0"}`,
+		`shelly_cover_state{cover_id="1",device_mac="AA09"}`,
+		`shelly_cover_power{cover_id="1",device_mac="AA09"}`,
+		`shelly_cover_voltage{cover_id="1",device_mac="AA09"}`,
+		`shelly_cover_current{cover_id="1",device_mac="AA09"}`,
+		`shelly_cover_powerfactor{cover_id="1",device_mac="AA09"}`,
+		`shelly_cover_frequency{cover_id="1",device_mac="AA09"}`,
+		`shelly_cover_energy{cover_id="1",device_mac="AA09"}`,
+		`shelly_cover_temperature{cover_id="1",device_mac="AA09",temperature_unit="dC"}`,
+		`shelly_cover_temperature{cover_id="1",device_mac="AA09",temperature_unit="dF"}`,
+		`shelly_cover_pos_control{cover_id="1",device_mac="AA09"}`,
+		`shelly_cover_position{cover_id="1",device_mac="AA09"}`,
+		`shelly_wifi_status{device_mac="AA09",ip="192.0.2.7",status="got ip"}`,
+		`shelly_wifi_ssid{device_mac="AA09",ssid="home"}`,
+		`shelly_wifi_rssi{device_mac="AA09"}`,
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("series changed\ngot:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestPinMac(t *testing.T) {
+	for _, tc := range []struct {
+		name, pinned, reported, want string
+		ok                           bool
+	}{
+		{name: "first MAC is kept", reported: "CC01", want: "CC01", ok: true},
+		{name: "same MAC again", pinned: "CC01", reported: "CC01", want: "CC01", ok: true},
+		{name: "a different MAC", pinned: "CC01", reported: "CC02", want: "CC01"},
+		{name: "no MAC at first", reported: "", want: ""},
+		{name: "no MAC later", pinned: "CC01", reported: "", want: "CC01"},
+		{name: "MAC of another host", reported: "CC09", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dm := NewDeviceManager()
+			if err := dm.pinMac(&DeviceConfig{Host: "other"}, "CC09"); err != nil {
+				t.Fatal(err)
+			}
+			device := &DeviceConfig{Host: "host"}
+			if tc.pinned != "" {
+				if err := dm.pinMac(device, tc.pinned); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := dm.pinMac(device, tc.reported); (err == nil) != tc.ok {
+				t.Errorf("err = %v, want ok = %v", err, tc.ok)
+			}
+			if device.Mac != tc.want {
+				t.Errorf("device.Mac = %q, want %q", device.Mac, tc.want)
+			}
+		})
+	}
+}
+
+func TestPollRefusesAReplyWithADifferentMac(t *testing.T) {
+	const mac, other = "AA10", "BB10"
+	for _, uri := range []string{"/rpc/Shelly.GetDeviceInfo", "/rpc/Shelly.GetStatus", "/rpc/Shelly.GetConfig"} {
+		t.Run(uri, func(t *testing.T) {
+			d := newFakeDevice(t, mac)
+			d.set(uri, strings.ReplaceAll(d.bodies[uri], mac, other))
+			if err := poll(t, d, mac); err == nil {
+				t.Error("want an error")
+			}
+			if got := strings.TrimSpace(scrape(other)); got != "" {
+				t.Errorf("unexpected series:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestComponentIDIsTheOneAskedFor(t *testing.T) {
+	const mac = "AA11"
+	d := newFakeDevice(t, mac)
+	d.set("/rpc/Switch.GetStatus?id=0", `{"id": 7, "output": true}`)
+	d.set("/rpc/Switch.GetConfig?id=0", `{"id": 7, "initial_state": "on"}`)
+	d.set("/rpc/Cover.GetStatus?id=1", `{"id": 7, "state": "open"}`)
+	if err := poll(t, d, mac); err != nil {
+		t.Fatal(err)
+	}
+
+	got := scrape(mac)
+	for _, want := range []string{
+		`shelly_switch_state{device_mac="AA11",switch_id="0"} 1`,
+		`shelly_switch_initial_state{device_mac="AA11",switch_id="0"} 1`,
+		`shelly_cover_state{cover_id="1",device_mac="AA11"} 1`,
+	} {
+		if !strings.Contains(got, want+"\n") {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(got, `_id="7"`) {
+		t.Errorf("series with an id that was not asked for:\n%s", got)
+	}
+}
+
+func TestOneMacBelongsToOneHost(t *testing.T) {
+	const info, status = "/rpc/Shelly.GetDeviceInfo", "/rpc/Shelly.GetStatus"
+	first, second := newFakeDevice(t, "AA12"), newFakeDevice(t, "AA12")
+	dm := NewDeviceManager()
+	t.Cleanup(dm.DeregisterAll)
+
+	dm.RegisterDevice(&DeviceConfig{Host: first.host}, time.Hour)
+	eventually(t, "the first host to be identified", func() bool { return first.count(status) > 0 })
+	dm.RegisterDevice(&DeviceConfig{Host: second.host}, 10*time.Millisecond)
+	eventually(t, "two attempts on the second host", func() bool { return second.count(info) >= 2 })
+	if n := second.count(status); n != 0 {
+		t.Errorf("second host polled %d times, want 0", n)
+	}
+
+	dm.DeregisterDevice(first.host)
+	eventually(t, "the second host to be identified", func() bool { return second.count(status) > 0 })
 }

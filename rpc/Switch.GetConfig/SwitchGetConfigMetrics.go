@@ -84,13 +84,14 @@ func UpdateSwitchGetConfigMetrics(apiClient *client.APIClient, switchID int, dev
 		return fmt.Errorf("error fetching config: %w", err)
 	}
 
-	metrics.UpdateMetrics(config, deviceMac)
+	metrics.UpdateMetrics(config, switchID, deviceMac)
 
 	return nil
 }
 
-func (m *SwitchGetConfig) UpdateMetrics(status client.SwitchGetConfigResponse, deviceMac string) {
-	switchID := fmt.Sprintf("%d", status.ID)
+// UpdateMetrics labels the series with id, the switch that was asked for.
+func (m *SwitchGetConfig) UpdateMetrics(status client.SwitchGetConfigResponse, id int, deviceMac string) {
+	switchID := fmt.Sprintf("%d", id)
 
 	switch state := status.InitialState; state {
 	case "on":

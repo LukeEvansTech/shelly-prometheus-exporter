@@ -2,8 +2,10 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -17,16 +19,19 @@ import (
 	WiFiGetStatus "github.com/LukeEvansTech/shelly-prometheus-exporter/rpc/WiFi.GetStatus"
 )
 
-// DeviceManager manages registered devices.
+// DeviceManager manages registered devices. macs holds the host each MAC is
+// pinned to. It lives in memory only, so a restart clears the pins.
 type DeviceManager struct {
 	mu      sync.Mutex
 	devices map[string]context.CancelFunc
+	macs    map[string]string
 }
 
 // NewDeviceManager creates a new DeviceManager.
 func NewDeviceManager() *DeviceManager {
 	return &DeviceManager{
 		devices: make(map[string]context.CancelFunc),
+		macs:    make(map[string]string),
 	}
 }
 
@@ -52,7 +57,7 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 	go func() {
 		// Off the caller's goroutine, so a silent device cannot hold up the HTTP
 		// server. A device that is down now is identified on a later tick.
-		identified := identify(apiClient, device) == nil
+		identified := dm.identify(apiClient, device) == nil
 
 		ticker := time.NewTicker(updateInterval)
 		defer ticker.Stop()
@@ -68,7 +73,7 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 					return
 				}
 				if !identified {
-					if identify(apiClient, device) != nil {
+					if dm.identify(apiClient, device) != nil {
 						continue
 					}
 					identified = true
@@ -84,12 +89,18 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 
 // identify reads what the device is and which components it has. It logs a
 // failure itself, since both callers just try again on the next tick.
-func identify(apiClient *client.APIClient, device *DeviceConfig) error {
-	info, err := ShellyGetDeviceInfo.UpdateShellyGetDeviceInfoMetrics(apiClient)
+func (dm *DeviceManager) identify(apiClient *client.APIClient, device *DeviceConfig) error {
+	info, err := ShellyGetDeviceInfo.FetchDeviceInfo(apiClient)
 	if err != nil {
 		slog.Error("Failed to identify device (unreachable), will retry", slog.Any("error", err), slog.String("host", device.Host))
 		return err
 	}
+
+	if err := dm.pinMac(device, info.Mac); err != nil {
+		slog.Error("Device identity refused, will retry", slog.Any("error", err), slog.String("host", device.Host))
+		return err
+	}
+	ShellyGetDeviceInfo.ExportDeviceInfo(info)
 
 	// Discover available components from Shelly.GetStatus keys
 	switchIDs, coverIDs, err := apiClient.DiscoverComponents()
@@ -99,14 +110,34 @@ func identify(apiClient *client.APIClient, device *DeviceConfig) error {
 	}
 
 	device.Type = info.App
-	device.Mac = info.Mac
 	device.Profile = info.Profile
 	device.SwitchIDs = switchIDs
 	device.CoverIDs = coverIDs
 	return nil
 }
 
-// DeregisterDevice stops the metrics update loop for a device.
+// pinMac keeps the first MAC a host reports as device.Mac. Later replies must
+// carry the same one, and each MAC belongs to one host only.
+func (dm *DeviceManager) pinMac(device *DeviceConfig, mac string) error {
+	if device.Mac != "" {
+		return client.CheckMac(device.Mac, mac)
+	}
+	if mac == "" {
+		return errors.New("the device reported no MAC")
+	}
+
+	dm.mu.Lock()
+	defer dm.mu.Unlock()
+
+	if host, pinned := dm.macs[mac]; pinned && host != device.Host {
+		return fmt.Errorf("the reported MAC %q is already pinned to host %s", mac, host)
+	}
+	dm.macs[mac] = device.Host
+	device.Mac = mac
+	return nil
+}
+
+// DeregisterDevice stops the metrics update loop for a device and frees its MAC.
 func (dm *DeviceManager) DeregisterDevice(host string) {
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
@@ -120,6 +151,7 @@ func (dm *DeviceManager) DeregisterDevice(host string) {
 	// Call the cancel function to stop the loop.
 	cancel()
 	delete(dm.devices, host)
+	maps.DeleteFunc(dm.macs, func(_, owner string) bool { return owner == host })
 	slog.Info("Device deregistered", slog.String("host", host))
 }
 
@@ -133,6 +165,7 @@ func (dm *DeviceManager) DeregisterAll() {
 		cancel()
 	}
 	dm.devices = make(map[string]context.CancelFunc)
+	dm.macs = make(map[string]string)
 	slog.Info("All devices deregistered")
 }
 
@@ -140,17 +173,17 @@ func (dm *DeviceManager) DeregisterAll() {
 func fetchAndUpdateMetrics(apiClient *client.APIClient, device *DeviceConfig) error {
 	slog.Info("Fetching and updating metrics")
 
-	_, err := ShellyGetDeviceInfo.UpdateShellyGetDeviceInfoMetrics(apiClient)
+	err := ShellyGetDeviceInfo.UpdateShellyGetDeviceInfoMetrics(apiClient, device.Mac)
 	if err != nil {
 		return fmt.Errorf("failed to update device information metrics: %w", err)
 	}
 
-	err = ShellyGetStatus.UpdateShellyStatusMetrics(apiClient)
+	err = ShellyGetStatus.UpdateShellyStatusMetrics(apiClient, device.Mac)
 	if err != nil {
 		return fmt.Errorf("failed to update device information metrics: %w", err)
 	}
 
-	err = ShellyGetConfig.UpdateShellyGetConfigMetrics(apiClient)
+	err = ShellyGetConfig.UpdateShellyGetConfigMetrics(apiClient, device.Mac)
 	if err != nil {
 		return fmt.Errorf("failed to update config metrics: %w", err)
 	}

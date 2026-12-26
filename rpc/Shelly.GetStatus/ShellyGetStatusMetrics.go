@@ -53,11 +53,16 @@ func RegisterShellyGetStatusMetrics() {
 	)
 }
 
-func UpdateShellyStatusMetrics(apiClient *client.APIClient) error {
+// UpdateShellyStatusMetrics exports the reply only if it carries deviceMac.
+func UpdateShellyStatusMetrics(apiClient *client.APIClient, deviceMac string) error {
 	var config client.ShellyGetStatusResponse
 	err := apiClient.FetchData("/rpc/Shelly.GetStatus", &config)
 	if err != nil {
 		return fmt.Errorf("error fetching config: %w", err)
+	}
+
+	if err := client.CheckMac(deviceMac, config.Sys.MAC); err != nil {
+		return err
 	}
 
 	metrics.UpdateMetrics(config)
