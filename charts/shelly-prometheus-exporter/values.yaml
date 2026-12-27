@@ -21,7 +21,8 @@ shellyexporter:
   devices: []
   # -- Only these devices use existingSecret. Required when existingSecret is set.
   secretDevices: []
-  # Set a host for each device. Per-device credentials are stored in a ConfigMap.
+  # Use a host per entry. Inline username or password fields move the
+  # complete file to a chart-managed Secret. Both modes need exporter >=0.4.0.
   # devices:
   #   - host: ""
 
