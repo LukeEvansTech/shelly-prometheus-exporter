@@ -202,6 +202,65 @@ func TestRegisterDevicePollsUntilDeregistered(t *testing.T) {
 	}
 }
 
+func TestDeregisterDuringIdentification(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		started, release := make(chan struct{}), make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/rpc/Shelly.GetDeviceInfo" {
+				close(started)
+				<-release
+				_, _ = w.Write([]byte(`{"mac":"CC21"}`))
+				return
+			}
+			t.Error("discovery continued after deregistration")
+		}))
+		t.Cleanup(srv.Close)
+		unblock := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(unblock)
+		dm := NewDeviceManager()
+		host := strings.TrimPrefix(srv.URL, "http://")
+		dm.RegisterDevice(&DeviceConfig{Host: host}, time.Hour)
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("identification did not start")
+		}
+		stopped := make(chan struct{})
+		go func() {
+			if all {
+				dm.DeregisterAll()
+			} else {
+				dm.DeregisterDevice(host)
+			}
+			close(stopped)
+		}()
+		// Wait until the manager has acted on the stop request before replying.
+		eventually(t, "the worker to start stopping", func() bool {
+			dm.mu.Lock()
+			defer dm.mu.Unlock()
+			worker := dm.devices[host]
+			if worker == nil {
+				t.Fatal("released a registration with a pending read")
+			}
+			return worker.stopping
+		})
+		select {
+		case <-stopped:
+			t.Fatal("deregistration returned with a pending read")
+		default:
+		}
+		unblock()
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			t.Fatal("deregistration did not finish")
+		}
+		if err := dm.pinMac(&DeviceConfig{Host: "other"}, "CC21"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestRegisterDeviceIgnoresADuplicateHost(t *testing.T) {
 	d := newFakeDevice(t, "AA05")
 	dm := NewDeviceManager()
@@ -337,6 +396,37 @@ func TestDeviceKeepsItsSeries(t *testing.T) {
 	}
 }
 
+func TestMacCaseKeepsOneOwnerAndOneLabel(t *testing.T) {
+	const first, later = "Aa13", "aA13"
+	d := newFakeDevice(t, first)
+	dm := NewDeviceManager()
+	c := client.NewAPIClient(d.host, "", "", time.Second)
+	device := &DeviceConfig{Host: d.host}
+	if err := dm.identify(c, device); err != nil {
+		t.Fatal(err)
+	}
+	if err := dm.pinMac(&DeviceConfig{Host: "other"}, later); err == nil {
+		t.Fatal("accepted another owner with a different spelling")
+	}
+	for _, uri := range []string{"/rpc/Shelly.GetDeviceInfo", "/rpc/Shelly.GetStatus", "/rpc/Shelly.GetConfig"} {
+		d.set(uri, strings.ReplaceAll(d.bodies[uri], first, later))
+	}
+	if err := dm.identify(c, device); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetchAndUpdateMetrics(c, device); err != nil {
+		t.Fatal(err)
+	}
+	if device.Mac != first || strings.TrimSpace(scrape(later)) != "" {
+		t.Error("case change split device labels")
+	}
+	for _, name := range []string{"shelly_device_auth", "shelly_system_uptime", "shelly_device_cloud"} {
+		if !strings.Contains(scrape(first), name+"{") {
+			t.Errorf("missing %s under the original label", name)
+		}
+	}
+}
+
 func TestPinMac(t *testing.T) {
 	for _, tc := range []struct {
 		name, pinned, reported, want string
@@ -415,6 +505,27 @@ func TestPollRefusesAReplyWithADifferentMac(t *testing.T) {
 	}
 }
 
+func TestMacErrorsOmitDeviceValues(t *testing.T) {
+	dm := NewDeviceManager()
+	device := &DeviceConfig{Host: "first"}
+	long := strings.Repeat("x", 4096)
+	if err := dm.pinMac(device, long); err == nil || len(err.Error()) > 128 || device.Mac != "" {
+		t.Fatal("expected a short error and no pin")
+	}
+	const mac = "CC22"
+	if err := dm.pinMac(device, mac); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{
+		client.CheckMac(mac, long),
+		dm.pinMac(&DeviceConfig{Host: "other"}, mac),
+	} {
+		if err == nil || len(err.Error()) > 128 || strings.Contains(err.Error(), mac) {
+			t.Error("expected a short error without the identifier")
+		}
+	}
+}
+
 func TestComponentIDIsTheOneAskedFor(t *testing.T) {
 	const mac = "AA11"
 	d := newFakeDevice(t, mac)
@@ -446,7 +557,8 @@ func TestOneMacBelongsToOneHost(t *testing.T) {
 	dm := NewDeviceManager()
 	t.Cleanup(dm.DeregisterAll)
 
-	dm.RegisterDevice(&DeviceConfig{Host: first.host}, time.Hour)
+	original := &DeviceConfig{Host: first.host}
+	dm.RegisterDevice(original, time.Hour)
 	eventually(t, "the first host to be identified", func() bool { return first.count(status) > 0 })
 	dm.RegisterDevice(&DeviceConfig{Host: second.host}, 10*time.Millisecond)
 	eventually(t, "two attempts on the second host", func() bool { return second.count(info) >= 2 })
@@ -456,4 +568,11 @@ func TestOneMacBelongsToOneHost(t *testing.T) {
 
 	dm.DeregisterDevice(first.host)
 	eventually(t, "the second host to be identified", func() bool { return second.count(status) > 0 })
+
+	before := first.count(status)
+	dm.RegisterDevice(original, 10*time.Millisecond)
+	eventually(t, "another attempt with the retained config", func() bool { return first.count(info) >= 3 })
+	if first.count(status) != before {
+		t.Error("retained config took the second host's MAC")
+	}
 }

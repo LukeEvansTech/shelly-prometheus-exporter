@@ -69,6 +69,7 @@ func UpdateShellyGetDeviceInfoMetrics(apiClient *client.APIClient, deviceMac str
 		return err
 	}
 
+	info.Mac = deviceMac
 	ExportDeviceInfo(info)
 
 	return nil

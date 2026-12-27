@@ -53,8 +53,10 @@ helm install my-shelly-prometheus-exporter shelly-prometheus-exporter/shelly-pro
 
 The chart can take the username and password of the devices from a Secret that you create in the namespace of the release. This is the recommended way.
 
+Use a protected file outside the project containing only the password bytes, with no trailing newline. Set `PASSWORD_FILE` to its path.
+
 ```bash
-kubectl create secret generic shelly-credentials --from-literal=password='<your password>'
+kubectl create secret generic shelly-credentials --from-file=password="${PASSWORD_FILE:?set the path to the protected file}"
 ```
 
 ```yaml

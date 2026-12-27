@@ -99,6 +99,7 @@ func UpdateShellyGetConfigMetrics(apiClient *client.APIClient, deviceMac string)
 		return err
 	}
 
+	config.Sys.Device.MAC = deviceMac
 	metrics.UpdateMetrics(config)
 
 	return nil

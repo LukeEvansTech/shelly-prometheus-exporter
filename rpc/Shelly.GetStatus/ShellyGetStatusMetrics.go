@@ -65,6 +65,7 @@ func UpdateShellyStatusMetrics(apiClient *client.APIClient, deviceMac string) er
 		return err
 	}
 
+	config.Sys.MAC = deviceMac
 	metrics.UpdateMetrics(config)
 
 	return nil
