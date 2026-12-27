@@ -351,9 +351,9 @@ func TestSetChallengeRejectsUnusableHeaders(t *testing.T) {
 
 func TestDiscoverComponents(t *testing.T) {
 	c := serve(t, map[string]string{"/rpc/Shelly.GetStatus": `{
-		"switch:10": {}, "switch:2": {}, "cover:0": {}, "input:0": {}, "sys": {}, "switch:x": {}, "xswitch:1": {}}`})
+		"switch:10": {}, "switch:2": {}, "cover:0": {}, "input:0": {}, "sys": {"mac": "CC20"}, "switch:x": {}, "xswitch:1": {}}`})
 
-	switches, covers, err := c.DiscoverComponents()
+	switches, covers, err := c.DiscoverComponents("CC20")
 	if err != nil {
 		t.Fatal(err)
 	}

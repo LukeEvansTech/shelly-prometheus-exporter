@@ -370,6 +370,35 @@ func TestPinMac(t *testing.T) {
 	}
 }
 
+func TestIdentifyChecksStatusBeforeSavingComponents(t *testing.T) {
+	const mac, status = "AA20", "/rpc/Shelly.GetStatus"
+	d := newFakeDevice(t, mac)
+	good := d.bodies[status]
+	dm := NewDeviceManager()
+	c := client.NewAPIClient(d.host, "", "", time.Second)
+	device := &DeviceConfig{Host: d.host}
+	for _, body := range []string{
+		`{"sys":{"mac":"BB20"},"switch:8":{},"cover:9":{}}`,
+		`{"sys":{},"switch:8":{}}`,
+		`{"cover:9":{}}`,
+	} {
+		d.set(status, body)
+		if err := dm.identify(c, device); err == nil {
+			t.Fatal("accepted status without the pinned identity")
+		}
+		if len(device.SwitchIDs)+len(device.CoverIDs) != 0 {
+			t.Fatal("saved components from a rejected reply")
+		}
+	}
+	d.set(status, good)
+	if err := dm.identify(c, device); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(device.SwitchIDs, []int{0}) || !slices.Equal(device.CoverIDs, []int{1}) {
+		t.Fatalf("unexpected components after retry: %v %v", device.SwitchIDs, device.CoverIDs)
+	}
+}
+
 func TestPollRefusesAReplyWithADifferentMac(t *testing.T) {
 	const mac, other = "AA10", "BB10"
 	for _, uri := range []string{"/rpc/Shelly.GetDeviceInfo", "/rpc/Shelly.GetStatus", "/rpc/Shelly.GetConfig"} {

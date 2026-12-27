@@ -103,7 +103,7 @@ func (dm *DeviceManager) identify(apiClient *client.APIClient, device *DeviceCon
 	ShellyGetDeviceInfo.ExportDeviceInfo(info)
 
 	// Discover available components from Shelly.GetStatus keys
-	switchIDs, coverIDs, err := apiClient.DiscoverComponents()
+	switchIDs, coverIDs, err := apiClient.DiscoverComponents(device.Mac)
 	if err != nil {
 		slog.Error("Failed to discover components, will retry", slog.Any("error", err), slog.String("host", device.Host))
 		return err

@@ -201,11 +201,21 @@ func randomHex(n int) string {
 var componentKeyRe = regexp.MustCompile(`^(switch|cover):(\d+)$`)
 
 // DiscoverComponents fetches Shelly.GetStatus and returns the IDs of
-// switch and cover components found in the response keys.
-func (c *APIClient) DiscoverComponents() (switchIDs []int, coverIDs []int, err error) {
+// switch and cover components after checking the identity in the same reply.
+func (c *APIClient) DiscoverComponents(pinned string) (switchIDs []int, coverIDs []int, err error) {
 	var raw map[string]json.RawMessage
 	if err := c.FetchData("/rpc/Shelly.GetStatus", &raw); err != nil {
 		return nil, nil, fmt.Errorf("failed to discover components: %w", err)
+	}
+
+	var sys struct {
+		MAC string `json:"mac"`
+	}
+	if err := json.Unmarshal(raw["sys"], &sys); err != nil {
+		return nil, nil, fmt.Errorf("failed to read discovery identity: %w", err)
+	}
+	if err := CheckMac(pinned, sys.MAC); err != nil {
+		return nil, nil, err
 	}
 
 	for key := range raw {
