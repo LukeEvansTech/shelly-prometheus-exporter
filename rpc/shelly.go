@@ -1,6 +1,8 @@
 package rpc
 
 type DeviceConfig struct {
+	ExpectedDeviceID string
+
 	Host      string
 	Username  string
 	Password  string

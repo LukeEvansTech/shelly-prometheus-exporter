@@ -23,6 +23,9 @@ import (
 const maxResponseBytes = 1 << 20
 
 type APIClient struct {
+	// ExpectedDeviceID, when set before first use, pins the digest realm.
+	ExpectedDeviceID string
+
 	BaseURL  string
 	Username string
 	Password string
@@ -132,12 +135,22 @@ func (c *APIClient) do(endpoint, url string) (*http.Response, error) {
 		return nil, err
 	}
 	c.mu.Lock()
-	if c.auth != nil && c.Password != "" {
+	used := c.auth
+	if used != nil && c.Password != "" && (c.ExpectedDeviceID == "" || c.auth.realm == c.ExpectedDeviceID) {
 		c.auth.nc++
 		req.Header.Set("Authorization", c.authorizationLocked(http.MethodGet, endpoint, c.auth.nc))
 	}
 	c.mu.Unlock()
-	return c.Client.Do(req)
+	resp, err := c.Client.Do(req)
+	if err == nil && resp.StatusCode == http.StatusUnauthorized && used != nil && c.ExpectedDeviceID != "" {
+		// Retire only the challenge this request used, including on the final retry.
+		c.mu.Lock()
+		if c.auth == used {
+			c.auth = nil
+		}
+		c.mu.Unlock()
+	}
+	return resp, err
 }
 
 var digestFieldRe = regexp.MustCompile(`(\w+)=(?:"([^"]*)"|([^",\s]+))`)
@@ -145,6 +158,10 @@ var digestFieldRe = regexp.MustCompile(`(\w+)=(?:"([^"]*)"|([^",\s]+))`)
 // setChallenge parses a WWW-Authenticate digest header and caches its
 // parameters for subsequent requests.
 func (c *APIClient) setChallenge(header string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// A rejected replacement must also retire the old challenge.
+	c.auth = nil
 	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(header)), "digest") {
 		return fmt.Errorf("not a digest challenge: %q", header)
 	}
@@ -159,9 +176,10 @@ func (c *APIClient) setChallenge(header string) error {
 	if fields["realm"] == "" || fields["nonce"] == "" {
 		return fmt.Errorf("incomplete digest challenge: %q", header)
 	}
-	c.mu.Lock()
+	if c.ExpectedDeviceID != "" && fields["realm"] != c.ExpectedDeviceID {
+		return fmt.Errorf("digest realm differs from expected device ID")
+	}
 	c.auth = &digestState{realm: fields["realm"], nonce: fields["nonce"], opaque: fields["opaque"]}
-	c.mu.Unlock()
 	return nil
 }
 
@@ -201,11 +219,21 @@ func randomHex(n int) string {
 var componentKeyRe = regexp.MustCompile(`^(switch|cover):(\d+)$`)
 
 // DiscoverComponents fetches Shelly.GetStatus and returns the IDs of
-// switch and cover components found in the response keys.
-func (c *APIClient) DiscoverComponents() (switchIDs []int, coverIDs []int, err error) {
+// switch and cover components after checking the identity in the same reply.
+func (c *APIClient) DiscoverComponents(pinned string) (switchIDs []int, coverIDs []int, err error) {
 	var raw map[string]json.RawMessage
 	if err := c.FetchData("/rpc/Shelly.GetStatus", &raw); err != nil {
 		return nil, nil, fmt.Errorf("failed to discover components: %w", err)
+	}
+
+	var sys struct {
+		MAC string `json:"mac"`
+	}
+	if err := json.Unmarshal(raw["sys"], &sys); err != nil {
+		return nil, nil, fmt.Errorf("failed to read discovery identity: %w", err)
+	}
+	if err := CheckMac(pinned, sys.MAC); err != nil {
+		return nil, nil, err
 	}
 
 	for key := range raw {

@@ -48,6 +48,7 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 	slog.Info("Registering new device", slog.String("host", device.Host))
 
 	apiClient := client.NewAPIClient(device.Host, device.Username, device.Password, 10*time.Second)
+	apiClient.ExpectedDeviceID = device.ExpectedDeviceID
 	ctx, cancel := context.WithCancel(context.Background())
 
 	// Save the cancel function to stop the goroutine later.
@@ -103,7 +104,7 @@ func (dm *DeviceManager) identify(apiClient *client.APIClient, device *DeviceCon
 	ShellyGetDeviceInfo.ExportDeviceInfo(info)
 
 	// Discover available components from Shelly.GetStatus keys
-	switchIDs, coverIDs, err := apiClient.DiscoverComponents()
+	switchIDs, coverIDs, err := apiClient.DiscoverComponents(device.Mac)
 	if err != nil {
 		slog.Error("Failed to discover components, will retry", slog.Any("error", err), slog.String("host", device.Host))
 		return err
