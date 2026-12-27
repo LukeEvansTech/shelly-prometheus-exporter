@@ -28,9 +28,10 @@ func Register(cfg *config.YamlConfig) {
 
 	for _, device := range cfg.Devices {
 		dm.RegisterDevice(&rpc.DeviceConfig{
-			Host:     device.Host,
-			Username: device.Username,
-			Password: device.Password,
+			ExpectedDeviceID: device.ExpectedDeviceID,
+			Host:             device.Host,
+			Username:         device.Username,
+			Password:         device.Password,
 		}, time.Duration(cfg.DeviceUpdateInterval)*time.Second)
 	}
 }

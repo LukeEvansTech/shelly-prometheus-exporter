@@ -25,6 +25,9 @@ type YamlConfig struct {
 }
 
 type DeviceYamlConfig struct {
+	// ExpectedDeviceID is optional for manually maintained inventories.
+	ExpectedDeviceID string `yaml:"expectedDeviceID"`
+
 	Host     string `yaml:"host"`
 	Username string `yaml:"username"`
 	Password string `yaml:"password"`
@@ -61,13 +64,21 @@ func NewConfig(configPath string) (*YamlConfig, error) {
 		return nil, fmt.Errorf("deviceUpdateInterval must be at least 1 second, got %d", config.DeviceUpdateInterval)
 	}
 
+	ids := make(map[string]string, len(config.Devices))
+	for _, device := range config.Devices {
+		if id, seen := ids[device.Host]; seen && device.ExpectedDeviceID != id {
+			return nil, fmt.Errorf("conflicting expectedDeviceID values for one device address")
+		}
+		ids[device.Host] = device.ExpectedDeviceID
+	}
+
 	applyCredentialDefaults(config)
 	return config, nil
 }
 
 // applyCredentialDefaults fills empty per-device credentials from the global
 // SHELLY_USERNAME / SHELLY_PASSWORD environment variables. This lets the
-// operator-rendered config carry hosts only while one shared admin password is
+// operator-rendered config carry host and identity while one shared admin password is
 // supplied via the environment. A device that ends up with a password but no
 // username defaults to "admin" (the Shelly Gen2 account). Explicit per-device
 // values in the config file always win.
