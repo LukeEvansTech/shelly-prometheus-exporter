@@ -140,7 +140,10 @@ func (dm *DeviceManager) identify(apiClient *client.APIClient, device *DeviceCon
 // carry the same one, and each MAC belongs to one host only.
 func (dm *DeviceManager) pinMac(device *DeviceConfig, mac string) error {
 	if device.Mac != "" {
-		return client.CheckMac(device.Mac, mac)
+		if err := client.CheckMac(device.Mac, mac); err != nil {
+			return err
+		}
+		mac = device.Mac
 	}
 	if mac == "" {
 		return errors.New("the device reported no MAC")

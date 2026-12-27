@@ -557,7 +557,8 @@ func TestOneMacBelongsToOneHost(t *testing.T) {
 	dm := NewDeviceManager()
 	t.Cleanup(dm.DeregisterAll)
 
-	dm.RegisterDevice(&DeviceConfig{Host: first.host}, time.Hour)
+	original := &DeviceConfig{Host: first.host}
+	dm.RegisterDevice(original, time.Hour)
 	eventually(t, "the first host to be identified", func() bool { return first.count(status) > 0 })
 	dm.RegisterDevice(&DeviceConfig{Host: second.host}, 10*time.Millisecond)
 	eventually(t, "two attempts on the second host", func() bool { return second.count(info) >= 2 })
@@ -567,4 +568,11 @@ func TestOneMacBelongsToOneHost(t *testing.T) {
 
 	dm.DeregisterDevice(first.host)
 	eventually(t, "the second host to be identified", func() bool { return second.count(status) > 0 })
+
+	before := first.count(status)
+	dm.RegisterDevice(original, 10*time.Millisecond)
+	eventually(t, "another attempt with the retained config", func() bool { return first.count(info) >= 3 })
+	if first.count(status) != before {
+		t.Error("retained config took the second host's MAC")
+	}
 }
