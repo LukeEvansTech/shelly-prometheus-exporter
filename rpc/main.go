@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -101,6 +102,7 @@ func (dm *DeviceManager) identify(apiClient *client.APIClient, device *DeviceCon
 		slog.Error("Device identity refused, will retry", slog.Any("error", err), slog.String("host", device.Host))
 		return err
 	}
+	info.Mac = device.Mac
 	ShellyGetDeviceInfo.ExportDeviceInfo(info)
 
 	// Discover available components from Shelly.GetStatus keys
@@ -130,11 +132,13 @@ func (dm *DeviceManager) pinMac(device *DeviceConfig, mac string) error {
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
 
+	label := mac
+	mac = strings.ToLower(mac)
 	if host, pinned := dm.macs[mac]; pinned && host != device.Host {
 		return fmt.Errorf("the reported MAC %q is already pinned to host %s", mac, host)
 	}
 	dm.macs[mac] = device.Host
-	device.Mac = mac
+	device.Mac = label
 	return nil
 }
 

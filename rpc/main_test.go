@@ -337,6 +337,37 @@ func TestDeviceKeepsItsSeries(t *testing.T) {
 	}
 }
 
+func TestMacCaseKeepsOneOwnerAndOneLabel(t *testing.T) {
+	const first, later = "Aa13", "aA13"
+	d := newFakeDevice(t, first)
+	dm := NewDeviceManager()
+	c := client.NewAPIClient(d.host, "", "", time.Second)
+	device := &DeviceConfig{Host: d.host}
+	if err := dm.identify(c, device); err != nil {
+		t.Fatal(err)
+	}
+	if err := dm.pinMac(&DeviceConfig{Host: "other"}, later); err == nil {
+		t.Fatal("accepted another owner with a different spelling")
+	}
+	for _, uri := range []string{"/rpc/Shelly.GetDeviceInfo", "/rpc/Shelly.GetStatus", "/rpc/Shelly.GetConfig"} {
+		d.set(uri, strings.ReplaceAll(d.bodies[uri], first, later))
+	}
+	if err := dm.identify(c, device); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetchAndUpdateMetrics(c, device); err != nil {
+		t.Fatal(err)
+	}
+	if device.Mac != first || strings.TrimSpace(scrape(later)) != "" {
+		t.Error("case change split device labels")
+	}
+	for _, name := range []string{"shelly_device_auth", "shelly_system_uptime", "shelly_device_cloud"} {
+		if !strings.Contains(scrape(first), name+"{") {
+			t.Errorf("missing %s under the original label", name)
+		}
+	}
+}
+
 func TestPinMac(t *testing.T) {
 	for _, tc := range []struct {
 		name, pinned, reported, want string
