@@ -24,14 +24,20 @@ import (
 // pinned to. It lives in memory only, so a restart clears the pins.
 type DeviceManager struct {
 	mu      sync.Mutex
-	devices map[string]context.CancelFunc
+	devices map[string]*deviceWorker
 	macs    map[string]string
+}
+
+type deviceWorker struct {
+	cancel   context.CancelFunc
+	done     chan struct{}
+	stopping bool // guarded by DeviceManager.mu
 }
 
 // NewDeviceManager creates a new DeviceManager.
 func NewDeviceManager() *DeviceManager {
 	return &DeviceManager{
-		devices: make(map[string]context.CancelFunc),
+		devices: make(map[string]*deviceWorker),
 		macs:    make(map[string]string),
 	}
 }
@@ -52,11 +58,19 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 	apiClient.ExpectedDeviceID = device.ExpectedDeviceID
 	ctx, cancel := context.WithCancel(context.Background())
 
-	// Save the cancel function to stop the goroutine later.
-	dm.devices[device.Host] = cancel
+	worker := &deviceWorker{cancel: cancel, done: make(chan struct{})}
+	dm.devices[device.Host] = worker
 
 	// Start fetching metrics periodically
 	go func() {
+		// Keep the host and its pin reserved until the final update returns.
+		defer func() {
+			dm.mu.Lock()
+			defer dm.mu.Unlock()
+			delete(dm.devices, device.Host)
+			maps.DeleteFunc(dm.macs, func(_, owner string) bool { return owner == device.Host })
+			close(worker.done)
+		}()
 		// Off the caller's goroutine, so a silent device cannot hold up the HTTP
 		// server. A device that is down now is identified on a later tick.
 		identified := dm.identify(apiClient, device) == nil
@@ -79,6 +93,9 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 						continue
 					}
 					identified = true
+				}
+				if ctx.Err() != nil {
+					return
 				}
 				err := fetchAndUpdateMetrics(apiClient, device)
 				if err != nil {
@@ -135,6 +152,9 @@ func (dm *DeviceManager) pinMac(device *DeviceConfig, mac string) error {
 
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
+	if worker := dm.devices[device.Host]; worker != nil && worker.stopping {
+		return context.Canceled
+	}
 
 	label := mac
 	mac = strings.ToLower(mac)
@@ -149,32 +169,33 @@ func (dm *DeviceManager) pinMac(device *DeviceConfig, mac string) error {
 // DeregisterDevice stops the metrics update loop for a device and frees its MAC.
 func (dm *DeviceManager) DeregisterDevice(host string) {
 	dm.mu.Lock()
-	defer dm.mu.Unlock()
-
-	cancel, exists := dm.devices[host]
-	if !exists {
+	worker := dm.devices[host]
+	if worker != nil {
+		worker.stopping = true
+		worker.cancel()
+	}
+	dm.mu.Unlock()
+	if worker == nil {
 		slog.Warn("Device not found", slog.String("host", host))
 		return
 	}
-
-	// Call the cancel function to stop the loop.
-	cancel()
-	delete(dm.devices, host)
-	maps.DeleteFunc(dm.macs, func(_, owner string) bool { return owner == host })
+	<-worker.done
 	slog.Info("Device deregistered", slog.String("host", host))
 }
 
-// DeregisterAll stops all metrics update loops and clears the device list.
+// DeregisterAll waits for all workers registered at the time of the call.
 func (dm *DeviceManager) DeregisterAll() {
 	dm.mu.Lock()
-	defer dm.mu.Unlock()
-
-	for host, cancel := range dm.devices {
-		slog.Info("Deregistering device", slog.String("host", host))
-		cancel()
+	workers := make([]*deviceWorker, 0, len(dm.devices))
+	for _, worker := range dm.devices {
+		worker.stopping = true
+		worker.cancel()
+		workers = append(workers, worker)
 	}
-	dm.devices = make(map[string]context.CancelFunc)
-	dm.macs = make(map[string]string)
+	dm.mu.Unlock()
+	for _, worker := range workers {
+		<-worker.done
+	}
 	slog.Info("All devices deregistered")
 }
 

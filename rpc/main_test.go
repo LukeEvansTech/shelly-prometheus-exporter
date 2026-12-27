@@ -202,6 +202,65 @@ func TestRegisterDevicePollsUntilDeregistered(t *testing.T) {
 	}
 }
 
+func TestDeregisterDuringIdentification(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		started, release := make(chan struct{}), make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/rpc/Shelly.GetDeviceInfo" {
+				close(started)
+				<-release
+				_, _ = w.Write([]byte(`{"mac":"CC21"}`))
+				return
+			}
+			t.Error("discovery continued after deregistration")
+		}))
+		t.Cleanup(srv.Close)
+		unblock := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(unblock)
+		dm := NewDeviceManager()
+		host := strings.TrimPrefix(srv.URL, "http://")
+		dm.RegisterDevice(&DeviceConfig{Host: host}, time.Hour)
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("identification did not start")
+		}
+		stopped := make(chan struct{})
+		go func() {
+			if all {
+				dm.DeregisterAll()
+			} else {
+				dm.DeregisterDevice(host)
+			}
+			close(stopped)
+		}()
+		// Wait until the manager has acted on the stop request before replying.
+		eventually(t, "the worker to start stopping", func() bool {
+			dm.mu.Lock()
+			defer dm.mu.Unlock()
+			worker := dm.devices[host]
+			if worker == nil {
+				t.Fatal("released a registration with a pending read")
+			}
+			return worker.stopping
+		})
+		select {
+		case <-stopped:
+			t.Fatal("deregistration returned with a pending read")
+		default:
+		}
+		unblock()
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			t.Fatal("deregistration did not finish")
+		}
+		if err := dm.pinMac(&DeviceConfig{Host: "other"}, "CC21"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestRegisterDeviceIgnoresADuplicateHost(t *testing.T) {
 	d := newFakeDevice(t, "AA05")
 	dm := NewDeviceManager()
