@@ -446,6 +446,27 @@ func TestPollRefusesAReplyWithADifferentMac(t *testing.T) {
 	}
 }
 
+func TestMacErrorsOmitDeviceValues(t *testing.T) {
+	dm := NewDeviceManager()
+	device := &DeviceConfig{Host: "first"}
+	long := strings.Repeat("x", 4096)
+	if err := dm.pinMac(device, long); err == nil || len(err.Error()) > 128 || device.Mac != "" {
+		t.Fatal("expected a short error and no pin")
+	}
+	const mac = "CC22"
+	if err := dm.pinMac(device, mac); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{
+		client.CheckMac(mac, long),
+		dm.pinMac(&DeviceConfig{Host: "other"}, mac),
+	} {
+		if err == nil || len(err.Error()) > 128 || strings.Contains(err.Error(), mac) {
+			t.Error("expected a short error without the identifier")
+		}
+	}
+}
+
 func TestComponentIDIsTheOneAskedFor(t *testing.T) {
 	const mac = "AA11"
 	d := newFakeDevice(t, mac)

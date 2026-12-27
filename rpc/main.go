@@ -128,6 +128,10 @@ func (dm *DeviceManager) pinMac(device *DeviceConfig, mac string) error {
 	if mac == "" {
 		return errors.New("the device reported no MAC")
 	}
+	// Allow up to six hex pairs with separators. Keep device input out of errors.
+	if len(mac) > 17 {
+		return errors.New("the device reported an oversized MAC")
+	}
 
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
@@ -135,7 +139,7 @@ func (dm *DeviceManager) pinMac(device *DeviceConfig, mac string) error {
 	label := mac
 	mac = strings.ToLower(mac)
 	if host, pinned := dm.macs[mac]; pinned && host != device.Host {
-		return fmt.Errorf("the reported MAC %q is already pinned to host %s", mac, host)
+		return fmt.Errorf("the reported MAC is already pinned to host %s", host)
 	}
 	dm.macs[mac] = device.Host
 	device.Mac = label
