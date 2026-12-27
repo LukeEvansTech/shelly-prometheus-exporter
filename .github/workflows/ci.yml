@@ -78,6 +78,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The upgrade fixture uses the chart's own 0.2.16 values.
+          fetch-depth: 0
           persist-credentials: false
 
       # helm and yq both ship on the ubuntu-latest runner, so no setup action
@@ -91,6 +93,42 @@ jobs:
       - name: Lint chart
         run: helm lint "$CHART"
 
+      - name: Require explicit devices with a Secret
+        run: |
+          set -euo pipefail
+          # Model --reuse-values by passing the previous defaults, including
+          # its nonempty sample target, as inputs to the upgrade render.
+          previous="$RUNNER_TEMP/values-0.2.16.yaml"
+          git show "9aaaf50c20e7c6865f8615e9fd98516137b4ff79:$CHART/values.yaml" > "$previous"
+          yq -e '(.shellyexporter.devices | length == 1) and (.shellyexporter.secretDevices == null)' "$previous"
+          render_devices() {
+            helm template ci-verify "$CHART" --show-only templates/configmap.yaml "$@" |
+              yq -o=json '.data."k8s-config.yaml" | from_yaml | .devices'
+          }
+          reject_plan() {
+            local reason=$1 output
+            shift
+            if output=$(helm template ci-verify "$CHART" "$@" 2>&1); then
+              echo "::error::expected device selection to fail"
+              exit 1
+            fi
+            grep -Fq "$reason" <<< "$output"
+          }
+
+          render_devices | jq -e '. == []'
+          shared=(--set image.tag=0.4.1 --set existingSecret=fixture)
+          upgrade=(--is-upgrade -f "$previous" "${shared[@]}")
+          reject_plan "requires a nonempty" "${shared[@]}"
+          reject_plan "requires a nonempty" "${upgrade[@]}"
+          reject_plan "requires a nonempty" "${upgrade[@]}" --set-string 'shellyexporter.devices[0].host=saved'
+          for invalid in '[{}]' '[{"host":""}]' '[{"host":"chosen"},{"host":"  "}]'; do
+            reject_plan "nonblank host" "${upgrade[@]}" --set-json "shellyexporter.secretDevices=$invalid"
+          done
+          selected='[{"host":"chosen"}]'
+          reject_plan "requires existingSecret" --set-json "shellyexporter.secretDevices=$selected"
+          render_devices "${upgrade[@]}" --set-json "shellyexporter.secretDevices=$selected" |
+            jq -e --argjson expected "$selected" '. == $expected'
+
       - name: Verify rendered image references
         run: |
           set -euo pipefail
@@ -103,8 +141,7 @@ jobs:
               | yq -N '.. | select(tag == "!!map" and has("image")) | .image'
           }
 
-          # deployment.yaml concatenates repository and tag as
-          #   "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          # deployment.yaml concatenates the repository and effective tag,
           # so a digest landing in image.tag renders "<repo>:@sha256:..." --
           # a colon AND an '@', which is not a pullable reference. That
           # shipped twice (#6, #23) because nothing rendered the chart.
@@ -143,6 +180,88 @@ jobs:
             exit 1
           fi
           echo "  ok   guard rejected the digest-in-tag shape"
+
+      - name: Verify device configuration and credential sources
+        run: |
+          set -euo pipefail
+          render_config() {
+            helm template ci-verify "$CHART" "$@" | yq -N -o=json '.' |
+              jq -s 'map({key: .kind, value: .}) | from_entries | .pod = .Deployment.spec.template'
+          }
+          verify_image() {
+            jq -e --arg tag "$1" '.pod.spec.containers[0] |
+              (.image | endswith(":" + $tag)) and .command == null and
+              .args == ["-config", "/configs/k8s-config.yaml"]' >/dev/null
+          }
+          verify_shared() {
+            jq -e '.pod.spec.containers[0].env |
+              map({key: .name, value: .valueFrom.secretKeyRef}) | from_entries |
+              .SHELLY_USERNAME == {name:"shared", key:"user", optional:true} and
+              .SHELLY_PASSWORD == {name:"shared", key:"pass"}' >/dev/null
+          }
+          verify_inline() {
+            jq -e '.ConfigMap == null and .Secret != null and
+              .pod.spec.volumes[0].secret.secretName == .Secret.metadata.name and
+              .pod.spec.containers[0].volumeMounts[0] == {name:"configs", mountPath:"/configs", readOnly:true} and
+              .pod.metadata.annotations["config-revision"] == "1"' <<< "$1"
+            jq -er '.Secret.data["k8s-config.yaml"] | @base64d' <<< "$1" |
+              yq -o=json '.devices' | jq -e --argjson expected "$devices" '. == $expected'
+          }
+          checksum() {
+            jq -er '.pod.metadata.annotations["checksum/config"]'
+          }
+          require_failure() {
+            local reason=$1 output
+            shift
+            if output=$(helm template ci-verify "$CHART" "$@" 2>&1); then
+              echo "::error::unexpected credential configuration"
+              exit 1
+            fi
+            grep -Fq "$reason" <<< "$output"
+          }
+
+          plain=$(render_config)
+          verify_image 0.4.1 <<< "$plain"
+          jq -e '.Secret == null and .ConfigMap != null and
+            .pod.spec.volumes[0].configMap.name == .ConfigMap.metadata.name and
+            .pod.spec.containers[0].env == null and
+            .pod.metadata.annotations["config-revision"] == null' <<< "$plain"
+
+          devices='[{"host":"one"},{"host":"two","username":"a: #","password":"b: #"}]'
+          inline=(--set-json "shellyexporter.devices=$devices")
+          shared="$RUNNER_TEMP/shared-values.json"
+          jq -n '{existingSecret:"shared", existingSecretKeys:{username:"user", password:"pass"},
+            shellyexporter:{secretDevices:[{host:"one"},{host:"two"}]}}' > "$shared"
+          default_inline=$(render_config "${inline[@]}")
+          verify_image 0.4.1 <<< "$default_inline"
+          verify_inline "$default_inline"
+          for tag in 0.4.0 0.4.1; do
+            before=$(render_config -f "$shared" --set-string image.tag="$tag")
+            verify_image "$tag" <<< "$before"
+            verify_shared <<< "$before"
+            jq -e '.Secret == null and .ConfigMap != null' <<< "$before"
+
+            after=$(render_config --is-upgrade -f "$shared" --set-string image.tag="$tag" \
+              --set-string existingSecret= --set-json 'shellyexporter.secretDevices=[]' "${inline[@]}")
+            verify_image "$tag" <<< "$after"
+            verify_inline "$after"
+            jq -e '.pod.spec.containers[0].env == null' <<< "$after"
+            test "$(checksum <<< "$before")" = "$(checksum <<< "$after")"
+          done
+
+          mixed=$(render_config -f "$shared" --set-json "shellyexporter.secretDevices=$devices")
+          verify_image 0.4.1 <<< "$mixed"
+          verify_shared <<< "$mixed"
+          verify_inline "$mixed"
+          require_failure "require exporter" -f "$shared" --set-string image.tag=0.2.6
+          require_failure "require exporter" "${inline[@]}" --set-string image.tag=0.2.6
+          require_failure "password is required" -f "$shared" --set-string existingSecretKeys.password=
+
+          rotated=$(render_config --set-json "shellyexporter.devices=${devices/b: #/changed}")
+          moved=$(render_config --set-json "shellyexporter.devices=${devices/one/three}")
+          test "$(checksum <<< "$default_inline")" = "$(checksum <<< "$rotated")"
+          test "$(checksum <<< "$default_inline")" != "$(checksum <<< "$moved")"
+          test "$(jq '.Secret.data' <<< "$default_inline")" != "$(jq '.Secret.data' <<< "$rotated")"
 
   docker:
     name: Docker image

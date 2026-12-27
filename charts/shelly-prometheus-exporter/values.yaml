@@ -17,15 +17,14 @@ shellyexporter:
   debug: false
   # -- Interval (in seconds) at which the exporter updates device data.
   updateInterval: 30
-  # -- List of Shelly devices to monitor.
-  devices:
-    # -- IP address of the Shelly device.
-    - host: 1.2.3.4
-      # username:
-      # (Optional) Username for the Shelly device.
-      # password:
-      # (Optional) Password for the Shelly device.
-      # Both are stored in a ConfigMap. The recommended way is existingSecret below.
+  # -- Devices to monitor when existingSecret is unset.
+  devices: []
+  # -- Only these devices use existingSecret. Required when existingSecret is set.
+  secretDevices: []
+  # Use a host per entry. Inline username or password fields move the
+  # complete file to a chart-managed Secret. Both modes need exporter >=0.4.0.
+  # devices:
+  #   - host: ""
 
 # -- Name of an existing Secret with the username and password for the Shelly devices. Needs exporter 0.4.0 or later (see `image.tag`).
 existingSecret: ""

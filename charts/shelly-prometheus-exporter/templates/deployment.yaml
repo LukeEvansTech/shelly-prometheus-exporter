@@ -1,3 +1,12 @@
+{{- $public := include "shelly-prometheus-exporter.config" (dict "values" .Values "credentials" false) -}}
+{{- $config := include "shelly-prometheus-exporter.config" (dict "values" .Values "credentials" true) -}}
+{{- $inline := ne $config $public -}}
+{{- $tag := .Values.image.tag | default .Chart.AppVersion | toString -}}
+{{- if or $inline .Values.existingSecret -}}
+  {{- if not (semverCompare ">=0.4.0" (first (splitList "@" $tag))) -}}
+    {{- fail "device credentials require exporter 0.4.0 or later" -}}
+  {{- end -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,7 +21,10 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/config: {{ $public | sha256sum | quote }}
+        {{- if $inline }}
+        config-revision: {{ .Release.Revision | quote }}
+        {{- end }}
       {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -33,9 +45,9 @@ spec:
         - name: {{ .Chart.Name }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          image: "{{ .Values.image.repository }}:{{ $tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["/shelly-prometheus-exporter"]
+          {{- /* The executable name varies by image. Keep its entrypoint in every mode. */}}
           args:
           - -config
           - /configs/k8s-config.yaml
@@ -45,14 +57,14 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.existingSecret | quote }}
-                  key: {{ .Values.existingSecretKeys.username | quote }}
+                  key: {{ required "existingSecretKeys.username is required" .Values.existingSecretKeys.username | quote }}
                   # Without this key the exporter uses its own default, "admin".
                   optional: true
             - name: SHELLY_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.existingSecret | quote }}
-                  key: {{ .Values.existingSecretKeys.password | quote }}
+                  key: {{ required "existingSecretKeys.password is required" .Values.existingSecretKeys.password | quote }}
           {{- end }}
           ports:
             - name: http
@@ -67,13 +79,19 @@ spec:
           volumeMounts:
           - name: configs
             mountPath: /configs
+            readOnly: true
           {{- with .Values.volumeMounts }}
             {{- toYaml . | nindent 12 }}
           {{- end }}
       volumes:
       - name: configs
+        {{- if $inline }}
+        secret:
+          secretName: {{ include "shelly-prometheus-exporter.fullname" . }}-config
+        {{- else }}
         configMap:
           name: {{ include "shelly-prometheus-exporter.fullname" . }}
+        {{- end }}
       {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}
       {{- end }}

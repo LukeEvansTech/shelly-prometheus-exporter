@@ -60,3 +60,37 @@ Create the name of the service account to use
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/* Only the fields used by the exporter belong in the mounted file.
+     The public projection omits both credential fields on every device. */}}
+{{- define "shelly-prometheus-exporter.config" -}}
+{{- $devices := .values.shellyexporter.devices -}}
+{{- if .values.existingSecret -}}
+  {{- $devices = .values.shellyexporter.secretDevices -}}
+  {{- if or (not (kindIs "slice" $devices)) (empty $devices) -}}
+    {{- fail "existingSecret requires a nonempty shellyexporter.secretDevices list" -}}
+  {{- end -}}
+{{- else if .values.shellyexporter.secretDevices -}}
+  {{- fail "shellyexporter.secretDevices requires existingSecret" -}}
+{{- end -}}
+{{- range $device := $devices -}}
+  {{- if or (not (kindIs "map" $device)) (not (kindIs "string" $device.host)) (empty (trim $device.host)) -}}
+    {{- fail "each selected device requires a nonblank host" -}}
+  {{- end -}}
+{{- end -}}
+listenAddress: {{ printf ":%v" .values.service.port | mustToJson }}
+debug: {{ .values.shellyexporter.debug | mustToJson }}
+deviceUpdateInterval: {{ .values.shellyexporter.updateInterval | mustToJson }}
+devices:{{ if not $devices }} []{{ end }}
+{{- range $device := $devices }}
+  - host: {{ $device.host | toString | mustToJson }}
+    {{- if $.credentials }}
+    {{- range $key := list "username" "password" }}
+    {{- $value := get $device $key }}
+    {{- if and (ne $value nil) (ne (toString $value) "") }}
+    {{ $key }}: {{ $value | toString | mustToJson }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}

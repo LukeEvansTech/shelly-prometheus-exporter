@@ -1,6 +1,6 @@
 # shelly-prometheus-exporter
 
-![Version: 0.2.16](https://img.shields.io/badge/Version-0.2.16-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 0.2.6](https://img.shields.io/badge/AppVersion-0.2.6-informational?style=flat-square)
+![Version: 0.2.18](https://img.shields.io/badge/Version-0.2.18-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 0.4.1](https://img.shields.io/badge/AppVersion-0.4.1-informational?style=flat-square)
 
 A Helm chart for Kubernetes
 
@@ -60,13 +60,30 @@ kubectl create secret generic shelly-credentials --from-literal=password='<your 
 image:
   tag: "0.4.1"
 existingSecret: shelly-credentials
+shellyexporter:
+  secretDevices:
+    - host: "<device-host>"
 ```
 
-- The exporter reads these credentials from version 0.4.0 on. The default image of this chart is older, so set `image.tag` as shown.
+When upgrading from 0.2.16, copy only your chosen devices to `shellyexporter.secretDevices`. Set a nonblank `host` for every entry. With `existingSecret`, this list is required and replaces `shellyexporter.devices`, including when Helm restores earlier defaults with `--reuse-values`. Clear any old device list to avoid carrying it into a later change of mode.
+
+Without `existingSecret`, use `shellyexporter.devices` and leave `shellyexporter.secretDevices` empty. Fresh installs start with no targets.
+
+- Both shared and per-device credentials require exporter 0.4.0 or later. The default is 0.4.1. Use a semantic version for `image.tag` and an image with its own entrypoint.
 - The username is optional. Without a `username` key in the Secret, the exporter uses `admin`.
 - If your Secret has other key names, set `existingSecretKeys.username` and `existingSecretKeys.password`.
-- The credentials apply to every device that has none of its own. A `username` or `password` set under `shellyexporter.devices` wins for that device, and is stored in a ConfigMap.
+- A nonempty `username` or `password` under `shellyexporter.secretDevices` overrides that field for the selected device.
 - The exporter reads the Secret when it starts. After you change the Secret, restart the Deployment.
+
+## Upgrading to chart 0.2.18
+
+Rotate any device password previously supplied through Helm values. Update other clients, restart the Deployment after migration and check collection. Previous values may remain in Helm release history.
+
+For shared credentials, move the chosen devices to `shellyexporter.secretDevices` and remove redundant inline fields. To switch back to per-device credentials, clear `existingSecret`, set `shellyexporter.secretDevices: []`, and supply the full list under `shellyexporter.devices`.
+
+With any inline credentials, the complete configuration is mounted from a managed Secret named after the release resource with a `-config` suffix. Choose a different name for `existingSecret`. Hosts alone use a ConfigMap. Both mount read-only at `/configs/k8s-config.yaml`.
+
+The configuration checksum covers public settings only. With inline credentials, each Helm upgrade rolls the pods using the release revision. If your renderer keeps the revision constant, restart the Deployment after changing those values.
 
 ## Values
 
@@ -113,8 +130,8 @@ existingSecret: shelly-credentials
 | serviceMonitor.targetLabels      | list   | `[]`                                                                                                                                                                                             | Target labels to add to the scraped metrics                                                                                                                                                         |
 | serviceMonitor.tlsConfig         | object | `{}`                                                                                                                                                                                             | TLS configuration for scraping metrics                                                                                                                                                              |
 | shellyexporter.debug             | bool   | `false`                                                                                                                                                                                          | Enable or disable debug mode for the Shelly Exporter.                                                                                                                                               |
-| shellyexporter.devices           | list   | `[{"host":"1.2.3.4"}]`                                                                                                                                                                           | List of Shelly devices to monitor.                                                                                                                                                                  |
-| shellyexporter.devices[0]        | object | `{"host":"1.2.3.4"}`                                                                                                                                                                             | IP address of the Shelly device.                                                                                                                                                                    |
+| shellyexporter.devices           | list   | `[]`                                                                                                                                                                                             | Devices to monitor when existingSecret is unset.                                                                                                                                                    |
+| shellyexporter.secretDevices     | list   | `[]`                                                                                                                                                                                             | Only these devices use existingSecret. Required when existingSecret is set.                                                                                                                         |
 | shellyexporter.updateInterval    | int    | `30`                                                                                                                                                                                             | Interval (in seconds) at which the exporter updates device data.                                                                                                                                    |
 | tolerations                      | list   | `[]`                                                                                                                                                                                             |                                                                                                                                                                                                     |
 | volumeMounts                     | list   | `[]`                                                                                                                                                                                             | Additional volumeMounts on the output Deployment definition.                                                                                                                                        |
