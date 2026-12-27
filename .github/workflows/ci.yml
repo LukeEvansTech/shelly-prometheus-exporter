@@ -78,6 +78,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The upgrade fixture uses the chart's own 0.2.16 values.
+          fetch-depth: 0
           persist-credentials: false
 
       # helm and yq both ship on the ubuntu-latest runner, so no setup action
@@ -90,6 +92,42 @@ jobs:
 
       - name: Lint chart
         run: helm lint "$CHART"
+
+      - name: Require explicit devices with a Secret
+        run: |
+          set -euo pipefail
+          # Model --reuse-values by passing the previous defaults, including
+          # its nonempty sample target, as inputs to the upgrade render.
+          previous="$RUNNER_TEMP/values-0.2.16.yaml"
+          git show "9aaaf50c20e7c6865f8615e9fd98516137b4ff79:$CHART/values.yaml" > "$previous"
+          yq -e '(.shellyexporter.devices | length == 1) and (.shellyexporter.secretDevices == null)' "$previous"
+          render_devices() {
+            helm template ci-verify "$CHART" --show-only templates/configmap.yaml "$@" |
+              yq -o=json '.data."k8s-config.yaml" | from_yaml | .devices'
+          }
+          reject_plan() {
+            local reason=$1 output
+            shift
+            if output=$(helm template ci-verify "$CHART" "$@" 2>&1); then
+              echo "::error::expected device selection to fail"
+              exit 1
+            fi
+            grep -Fq "$reason" <<< "$output"
+          }
+
+          render_devices | jq -e '. == []'
+          shared=(--set image.tag=0.4.1 --set existingSecret=fixture)
+          upgrade=(--is-upgrade -f "$previous" "${shared[@]}")
+          reject_plan "requires a nonempty" "${shared[@]}"
+          reject_plan "requires a nonempty" "${upgrade[@]}"
+          reject_plan "requires a nonempty" "${upgrade[@]}" --set-string 'shellyexporter.devices[0].host=saved'
+          for invalid in '[{}]' '[{"host":""}]' '[{"host":"chosen"},{"host":"  "}]'; do
+            reject_plan "nonblank host" "${upgrade[@]}" --set-json "shellyexporter.secretDevices=$invalid"
+          done
+          selected='[{"host":"chosen"}]'
+          reject_plan "requires existingSecret" --set-json "shellyexporter.secretDevices=$selected"
+          render_devices "${upgrade[@]}" --set-json "shellyexporter.secretDevices=$selected" |
+            jq -e --argjson expected "$selected" '. == $expected'
 
       - name: Verify rendered image references
         run: |

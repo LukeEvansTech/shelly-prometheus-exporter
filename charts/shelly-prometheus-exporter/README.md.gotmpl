@@ -61,12 +61,19 @@ kubectl create secret generic shelly-credentials --from-literal=password='<your 
 image:
   tag: "0.4.1"
 existingSecret: shelly-credentials
+shellyexporter:
+  secretDevices:
+    - host: "<device-host>"
 ```
+
+When upgrading from 0.2.16, copy only your chosen devices to `shellyexporter.secretDevices`. Set a nonblank `host` for every entry. With `existingSecret`, this list is required and replaces `shellyexporter.devices`, including when Helm restores earlier defaults with `--reuse-values`. Clear any old device list to avoid carrying it into a later change of mode.
+
+Without `existingSecret`, use `shellyexporter.devices` and leave `shellyexporter.secretDevices` empty. Fresh installs start with no targets.
 
 - The exporter reads these credentials from version 0.4.0 on. The default image of this chart is older, so set `image.tag` as shown.
 - The username is optional. Without a `username` key in the Secret, the exporter uses `admin`.
 - If your Secret has other key names, set `existingSecretKeys.username` and `existingSecretKeys.password`.
-- The credentials apply to every device that has none of its own. A `username` or `password` set under `shellyexporter.devices` wins for that device, and is stored in a ConfigMap.
+- The credentials apply to every device that has none of its own. A `username` or `password` set under `shellyexporter.secretDevices` wins for that device, and is stored in a ConfigMap.
 - The exporter reads the Secret when it starts. After you change the Secret, restart the Deployment.
 
 {{ template "chart.maintainersSection" . }}

@@ -1,3 +1,17 @@
+{{- $devices := .Values.shellyexporter.devices -}}
+{{- if .Values.existingSecret -}}
+  {{- $devices = .Values.shellyexporter.secretDevices -}}
+  {{- if or (not (kindIs "slice" $devices)) (empty $devices) -}}
+    {{- fail "existingSecret requires a nonempty shellyexporter.secretDevices list" -}}
+  {{- end -}}
+{{- else if .Values.shellyexporter.secretDevices -}}
+  {{- fail "shellyexporter.secretDevices requires existingSecret" -}}
+{{- end -}}
+{{- range $device := $devices -}}
+  {{- if or (not (kindIs "map" $device)) (not (kindIs "string" $device.host)) (empty (trim $device.host)) -}}
+    {{- fail "each selected device requires a nonblank host" -}}
+  {{- end -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -9,13 +23,13 @@ data:
         listenAddress: :{{ .Values.service.port }}
         debug: {{ .Values.shellyexporter.debug }}
         deviceUpdateInterval: {{ .Values.shellyexporter.updateInterval }}
-        devices:
-        {{- range .Values.shellyexporter.devices }}
-        - host: {{ .host }}
+        devices:{{ if not $devices }} []{{ end }}
+        {{- range $devices }}
+        - host: {{ .host | quote }}
         {{- if .username }}
-          username: {{ .username }}
+          username: {{ .username | quote }}
         {{- end }}
         {{- if .password }}
-          password: {{ .password }}
+          password: {{ .password | quote }}
         {{- end }}
         {{- end }}
