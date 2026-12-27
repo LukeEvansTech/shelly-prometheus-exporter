@@ -8,6 +8,13 @@
       "matchManagers": ["helm-values"],
       "matchPackageNames": ["ghcr.io/lukeevanstech/shelly-prometheus-exporter"],
       "enabled": false
+    },
+    {
+      "description": "Require dashboard approval for initial third-party action pins. The shared preset covers subsequent digest updates.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["pin", "pinDigest"],
+      "matchPackageNames": ["!LukeEvansTech/**", "!codelooks-com/**"],
+      "dependencyDashboardApproval": true
     }
   ]
 }
