@@ -1,6 +1,8 @@
 package client
 
 import (
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -210,24 +212,52 @@ func TestFetchDataLimitsResponseSize(t *testing.T) {
 	}
 }
 
+type challengeBody struct {
+	reader io.Reader
+	read   int
+	closed bool
+}
+
+func (b *challengeBody) Read(p []byte) (int, error) {
+	n, err := b.reader.Read(p)
+	b.read += n
+	return n, err
+}
+
+func (b *challengeBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
 // The body of a 401 is only drained up to the limit; the retry must still work
 // when that body is longer.
 func TestFetchDataRetriesAfterLongChallengeBody(t *testing.T) {
 	const realm, nonce, user = "shelly", "long", "admin"
 	pass := strings.Repeat("x", 12)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !validDigest(r.Header.Get("Authorization"), r.Method, realm, nonce, user, pass) {
-			w.Header().Set("WWW-Authenticate",
+	body := &challengeBody{reader: strings.NewReader(strings.Repeat("x", 2*maxResponseBytes))}
+	c := NewAPIClient("device", user, pass, 5*time.Second)
+	c.Client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		auth := r.Header.Get("Authorization")
+		if auth == "" {
+			header := make(http.Header)
+			header.Set("WWW-Authenticate",
 				`Digest qop="auth", realm="`+realm+`", nonce="`+nonce+`", algorithm=SHA-256`)
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(strings.Repeat("x", 2*maxResponseBytes)))
-			return
+			return &http.Response{StatusCode: http.StatusUnauthorized, Header: header, Body: body}, nil
 		}
-		_, _ = w.Write([]byte(`{"value":42}`))
-	}))
-	defer srv.Close()
-
-	c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), user, pass, 5*time.Second)
+		if !validDigest(auth, r.Method, realm, nonce, user, pass) {
+			t.Error("invalid retry")
+		}
+		if !body.closed || body.read > maxResponseBytes {
+			t.Errorf("challenge at retry: closed=%t bytes=%d", body.closed, body.read)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"value":42}`))}, nil
+	})
 	var out struct {
 		Value int `json:"value"`
 	}
@@ -236,6 +266,25 @@ func TestFetchDataRetriesAfterLongChallengeBody(t *testing.T) {
 	}
 	if out.Value != 42 {
 		t.Fatalf("value = %d, want 42", out.Value)
+	}
+}
+
+func TestFetchDataLimitsDecompressedReply(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		z := gzip.NewWriter(w)
+		if _, err := io.WriteString(z, strings.Repeat(" ", maxResponseBytes-1)+"{}"); err != nil {
+			t.Error(err)
+		}
+		if err := z.Close(); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), "", "", 5*time.Second)
+	err := c.FetchData("/rpc/Shelly.GetStatus", &struct{}{})
+	if err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Fatalf("expected a size error after decompression, got %v", err)
 	}
 }
 
