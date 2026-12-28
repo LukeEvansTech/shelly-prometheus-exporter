@@ -94,3 +94,23 @@ devices:{{ if not $devices }} []{{ end }}
     {{- end }}
 {{- end }}
 {{- end }}
+
+{{/* Container resources. The default memory is added only when the values set
+     neither a memory request nor a memory limit, so the two never conflict. */}}
+{{- define "shelly-prometheus-exporter.resources" -}}
+{{- $resources := deepCopy (.Values.resources | default dict) -}}
+{{- $requests := $resources.requests | default dict -}}
+{{- $limits := $resources.limits | default dict -}}
+{{- $memory := .Values.defaultMemory | default dict -}}
+{{- if not (or (hasKey $requests "memory") (hasKey $limits "memory")) -}}
+  {{- if $memory.request -}}
+    {{- $_ := set $requests "memory" $memory.request -}}
+    {{- $_ := set $resources "requests" $requests -}}
+  {{- end -}}
+  {{- if $memory.limit -}}
+    {{- $_ := set $limits "memory" $memory.limit -}}
+    {{- $_ := set $resources "limits" $limits -}}
+  {{- end -}}
+{{- end -}}
+{{- toYaml $resources -}}
+{{- end }}

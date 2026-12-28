@@ -90,17 +90,23 @@ service:
   port: 8080
   name: http
 
+# -- Container resources, used as given. Without a memory request or limit here, `defaultMemory` is added.
 resources: {}
-  # We usually recommend not to specify default resources and to leave this as a conscious
-  # choice for the user. This also increases chances charts run on environments with little
-  # resources, such as Minikube. If you do want to specify resources, uncomment the following
-  # lines, adjust them as necessary, and remove the curly braces after 'resources:'.
+  # To set them, remove the curly braces and uncomment what you need.
   # limits:
   #   cpu: 100m
-  #   memory: 128Mi
+  #   memory: 256Mi
   # requests:
   #   cpu: 100m
   #   memory: 128Mi
+
+# Default memory, sized for about 200 devices. To change it, set the memory
+# under resources, or change both values here. Set both to "" for no default.
+defaultMemory:
+  # -- Memory request when `resources` sets no memory. Empty for none.
+  request: 64Mi
+  # -- Memory limit when `resources` sets no memory. Empty for none.
+  limit: 128Mi
 
 livenessProbe:
   httpGet:
