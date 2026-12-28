@@ -1,5 +1,7 @@
 package client
 
+import "encoding/json"
+
 type Energy struct {
 	Total    float64   `json:"total"`
 	ByMinute []float64 `json:"by_minute"`
@@ -41,6 +43,11 @@ type Wifi struct {
 }
 
 type ShellyGetStatusResponse struct {
+	// SwitchIDs and CoverIDs are the components the reply has a status for,
+	// taken from its "switch:N" and "cover:N" keys.
+	SwitchIDs []int `json:"-"`
+	CoverIDs  []int `json:"-"`
+
 	BLE   map[string]interface{}   `json:"ble"`
 	Cloud struct{ Connected bool } `json:"cloud"`
 	Eth   struct{ IP string }      `json:"eth"`
@@ -48,4 +55,18 @@ type ShellyGetStatusResponse struct {
 	Sys   Sys                      `json:"sys"`
 	Wifi  Wifi                     `json:"wifi"`
 	WS    struct{ Connected bool } `json:"ws"`
+}
+
+// UnmarshalJSON decodes the fields and then the component IDs.
+func (r *ShellyGetStatusResponse) UnmarshalJSON(data []byte) error {
+	type fields ShellyGetStatusResponse // without this method
+	if err := json.Unmarshal(data, (*fields)(r)); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	r.SwitchIDs, r.CoverIDs = componentIDs(raw)
+	return nil
 }

@@ -145,6 +145,21 @@ func (m *CoverGetStatusMetrics) UpdateMetrics(status client.CoverGetStatusRespon
 	m.Position.WithLabelValues(deviceMac, coverID).Set(float64(status.CurrentPos))
 }
 
+// RemoveCover drops the series of a cover the device no longer has.
+func RemoveCover(deviceMac string, id int) {
+	labels := prometheus.Labels{"device_mac": deviceMac, "cover_id": fmt.Sprintf("%d", id)}
+	metrics.State.DeletePartialMatch(labels)
+	metrics.APower.DeletePartialMatch(labels)
+	metrics.Voltage.DeletePartialMatch(labels)
+	metrics.Current.DeletePartialMatch(labels)
+	metrics.Pf.DeletePartialMatch(labels)
+	metrics.Freq.DeletePartialMatch(labels)
+	metrics.Energy.DeletePartialMatch(labels)
+	metrics.Temperature.DeletePartialMatch(labels)
+	metrics.PosControl.DeletePartialMatch(labels)
+	metrics.Position.DeletePartialMatch(labels)
+}
+
 func boolToFloat64(b bool) float64 {
 	if b {
 		return 1

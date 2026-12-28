@@ -236,7 +236,18 @@ func (c *APIClient) DiscoverComponents(pinned string) (switchIDs []int, coverIDs
 		return nil, nil, err
 	}
 
-	for key := range raw {
+	switchIDs, coverIDs = componentIDs(raw)
+
+	slog.Info("Discovered components",
+		slog.Any("switchIDs", switchIDs),
+		slog.Any("coverIDs", coverIDs))
+	return switchIDs, coverIDs, nil
+}
+
+// componentIDs returns the sorted IDs of the switch and cover components in a
+// Shelly.GetStatus reply.
+func componentIDs(status map[string]json.RawMessage) (switchIDs []int, coverIDs []int) {
+	for key := range status {
 		m := componentKeyRe.FindStringSubmatch(key)
 		if m == nil {
 			continue
@@ -252,9 +263,5 @@ func (c *APIClient) DiscoverComponents(pinned string) (switchIDs []int, coverIDs
 
 	sort.Ints(switchIDs)
 	sort.Ints(coverIDs)
-
-	slog.Info("Discovered components",
-		slog.Any("switchIDs", switchIDs),
-		slog.Any("coverIDs", coverIDs))
-	return switchIDs, coverIDs, nil
+	return switchIDs, coverIDs
 }

@@ -102,6 +102,18 @@ func (m *SwitchGetStatusMetrics) UpdateMetrics(status client.SwitchGetStatusResp
 	m.Temperature.WithLabelValues(deviceMac, switchID, "dF").Set(status.Temperature.TF)
 }
 
+// RemoveSwitch drops the series of a switch the device no longer has.
+func RemoveSwitch(deviceMac string, id int) {
+	labels := prometheus.Labels{"device_mac": deviceMac, "switch_id": fmt.Sprintf("%d", id)}
+	metrics.State.DeletePartialMatch(labels)
+	metrics.APower.DeletePartialMatch(labels)
+	metrics.Voltage.DeletePartialMatch(labels)
+	metrics.Current.DeletePartialMatch(labels)
+	metrics.Freq.DeletePartialMatch(labels)
+	metrics.Energy.DeletePartialMatch(labels)
+	metrics.Temperature.DeletePartialMatch(labels)
+}
+
 func boolToFloat64(b bool) float64 {
 	if b {
 		return 1

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -204,6 +205,27 @@ func (dm *DeviceManager) DeregisterAll() {
 	slog.Info("All devices deregistered")
 }
 
+// setComponents makes device poll the components it has now. A device that
+// changes profile, for example from switch to cover, keeps its MAC but has other
+// components; the series of those it no longer has are dropped.
+func setComponents(device *DeviceConfig, switchIDs, coverIDs []int) {
+	for _, id := range device.SwitchIDs {
+		if !slices.Contains(switchIDs, id) {
+			slog.Info("Switch is gone", slog.Int("switchID", id), slog.String("host", device.Host))
+			SwitchGetStatus.RemoveSwitch(device.Mac, id)
+			SwitchGetConfig.RemoveSwitch(device.Mac, id)
+		}
+	}
+	for _, id := range device.CoverIDs {
+		if !slices.Contains(coverIDs, id) {
+			slog.Info("Cover is gone", slog.Int("coverID", id), slog.String("host", device.Host))
+			CoverGetStatus.RemoveCover(device.Mac, id)
+		}
+	}
+	device.SwitchIDs = switchIDs
+	device.CoverIDs = coverIDs
+}
+
 // fetchAndUpdateMetrics fetches data from the API and updates Prometheus metrics.
 func fetchAndUpdateMetrics(apiClient *client.APIClient, device *DeviceConfig) error {
 	slog.Info("Fetching and updating metrics")
@@ -213,10 +235,11 @@ func fetchAndUpdateMetrics(apiClient *client.APIClient, device *DeviceConfig) er
 		return fmt.Errorf("failed to update device information metrics: %w", err)
 	}
 
-	err = ShellyGetStatus.UpdateShellyStatusMetrics(apiClient, device.Mac)
+	switchIDs, coverIDs, err := ShellyGetStatus.UpdateShellyStatusMetrics(apiClient, device.Mac)
 	if err != nil {
 		return fmt.Errorf("failed to update device information metrics: %w", err)
 	}
+	setComponents(device, switchIDs, coverIDs)
 
 	err = ShellyGetConfig.UpdateShellyGetConfigMetrics(apiClient, device.Mac)
 	if err != nil {

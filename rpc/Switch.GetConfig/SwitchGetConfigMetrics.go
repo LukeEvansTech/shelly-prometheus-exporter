@@ -112,6 +112,18 @@ func (m *SwitchGetConfig) UpdateMetrics(status client.SwitchGetConfigResponse, i
 	m.CurrentLimit.WithLabelValues(deviceMac, switchID).Set(status.CurrentLimit)
 }
 
+// RemoveSwitch drops the series of a switch the device no longer has.
+func RemoveSwitch(deviceMac string, id int) {
+	labels := prometheus.Labels{"device_mac": deviceMac, "switch_id": fmt.Sprintf("%d", id)}
+	metrics.InitialState.DeletePartialMatch(labels)
+	metrics.AutoOn.DeletePartialMatch(labels)
+	metrics.AutoOff.DeletePartialMatch(labels)
+	metrics.RecoverVoltageErrors.DeletePartialMatch(labels)
+	metrics.PowerLimit.DeletePartialMatch(labels)
+	metrics.VoltageLimit.DeletePartialMatch(labels)
+	metrics.CurrentLimit.DeletePartialMatch(labels)
+}
+
 func boolToFloat64(b bool) float64 {
 	if b {
 		return 1
