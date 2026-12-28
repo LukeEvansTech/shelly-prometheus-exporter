@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/LukeEvansTech/shelly-prometheus-exporter/config"
@@ -63,9 +66,36 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 	}
 
+	// SIGTERM is how a container runtime asks for a stop: finish the scrapes in
+	// progress and exit 0, so that only a real failure looks like one.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	logger.Info("Starting Prometheus exporter", slog.String("address", cfg.ListenAddress))
-	if err := srv.ListenAndServe(); err != nil {
-		logger.Error("Error starting HTTP server", slog.Any("error", err))
+	if err := serve(ctx, srv); err != nil {
+		logger.Error("HTTP server failed", slog.Any("error", err))
+		stop()
+		os.Exit(1)
+	}
+	logger.Info("Prometheus exporter stopped")
+}
+
+// shutdownTimeout is how long an intentional stop waits for open requests.
+const shutdownTimeout = 5 * time.Second
+
+// serve runs srv until ctx ends, which is an intentional stop and returns nil.
+// It returns an error when srv cannot listen or stops on its own.
+func serve(ctx context.Context, srv *http.Server) error {
+	failed := make(chan error, 1)
+	go func() { failed <- srv.ListenAndServe() }()
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		return srv.Shutdown(shutdownCtx)
 	}
 }
 
