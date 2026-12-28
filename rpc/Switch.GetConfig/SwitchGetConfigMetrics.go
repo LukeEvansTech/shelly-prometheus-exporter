@@ -1,6 +1,7 @@
 package SwitchGetConfig
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/LukeEvansTech/shelly-prometheus-exporter/client"
@@ -77,9 +78,9 @@ func RegisterSwitchGetConfigMetrics() {
 	)
 }
 
-func UpdateSwitchGetConfigMetrics(apiClient *client.APIClient, switchID int, deviceMac string) error {
+func UpdateSwitchGetConfigMetrics(ctx context.Context, apiClient *client.APIClient, switchID int, deviceMac string) error {
 	var config client.SwitchGetConfigResponse
-	err := apiClient.FetchData(fmt.Sprintf("/rpc/Switch.GetConfig?id=%d", switchID), &config)
+	err := apiClient.FetchData(ctx, fmt.Sprintf("/rpc/Switch.GetConfig?id=%d", switchID), &config)
 	if err != nil {
 		return fmt.Errorf("error fetching config: %w", err)
 	}

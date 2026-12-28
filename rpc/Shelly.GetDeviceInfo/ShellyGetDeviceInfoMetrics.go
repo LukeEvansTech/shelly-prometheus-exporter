@@ -1,6 +1,7 @@
 package ShellyGetDeviceInfo
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/LukeEvansTech/shelly-prometheus-exporter/client"
@@ -49,9 +50,9 @@ func RegisterShellyGetDeviceInfoMetrics() {
 // caller uses the returned value for this device's identity: every device's
 // goroutine shares this package, so state kept here would belong to whichever
 // device answered last.
-func FetchDeviceInfo(apiClient *client.APIClient) (client.ShellyGetDeviceInfoResponse, error) {
+func FetchDeviceInfo(ctx context.Context, apiClient *client.APIClient) (client.ShellyGetDeviceInfoResponse, error) {
 	var info client.ShellyGetDeviceInfoResponse
-	err := apiClient.FetchData("/rpc/Shelly.GetDeviceInfo", &info)
+	err := apiClient.FetchData(ctx, "/rpc/Shelly.GetDeviceInfo", &info)
 	if err != nil {
 		return info, fmt.Errorf("error fetching config: %w", err)
 	}
@@ -79,8 +80,8 @@ func RemoveDeviceHost(host string) {
 
 // UpdateShellyGetDeviceInfoMetrics fetches device info and exports it only if
 // it carries deviceMac.
-func UpdateShellyGetDeviceInfoMetrics(apiClient *client.APIClient, deviceMac string) error {
-	info, err := FetchDeviceInfo(apiClient)
+func UpdateShellyGetDeviceInfoMetrics(ctx context.Context, apiClient *client.APIClient, deviceMac string) error {
+	info, err := FetchDeviceInfo(ctx, apiClient)
 	if err != nil {
 		return err
 	}

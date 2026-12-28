@@ -1,6 +1,7 @@
 package CoverGetStatus
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/LukeEvansTech/shelly-prometheus-exporter/client"
@@ -100,9 +101,9 @@ func RegisterCoverGetStatusMetrics() {
 	)
 }
 
-func UpdateCoverGetStatusMetrics(apiClient *client.APIClient, coverID int, deviceMac string) error {
+func UpdateCoverGetStatusMetrics(ctx context.Context, apiClient *client.APIClient, coverID int, deviceMac string) error {
 	var config client.CoverGetStatusResponse
-	err := apiClient.FetchData(fmt.Sprintf("/rpc/Cover.GetStatus?id=%d", coverID), &config)
+	err := apiClient.FetchData(ctx, fmt.Sprintf("/rpc/Cover.GetStatus?id=%d", coverID), &config)
 	if err != nil {
 		return fmt.Errorf("error fetching config: %w", err)
 	}

@@ -1,6 +1,7 @@
 package WiFiGetStatus
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/LukeEvansTech/shelly-prometheus-exporter/client"
@@ -45,9 +46,9 @@ func RegisterWiFiGetStatusMetrics() {
 	)
 }
 
-func UpdateWiFiGetStatusMetrics(apiClient *client.APIClient, deviceMac string) error {
+func UpdateWiFiGetStatusMetrics(ctx context.Context, apiClient *client.APIClient, deviceMac string) error {
 	var config client.WiFiGetStatusResponse
-	err := apiClient.FetchData("/rpc/WiFi.GetStatus", &config)
+	err := apiClient.FetchData(ctx, "/rpc/WiFi.GetStatus", &config)
 	if err != nil {
 		return fmt.Errorf("error fetching config: %w", err)
 	}

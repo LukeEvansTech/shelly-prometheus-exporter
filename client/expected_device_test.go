@@ -34,7 +34,7 @@ func TestExpectedDeviceRealm(t *testing.T) {
 			c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), "admin", strings.Repeat("a", 8), time.Second)
 			c.ExpectedDeviceID = tc.expected
 			var result map[string]any
-			err := c.FetchData("/", &result)
+			err := c.FetchData(t.Context(), "/", &result)
 			if tc.accept {
 				if err != nil || requests.Load() != 2 || c.auth == nil {
 					t.Fatal("expected one signed retry")
@@ -80,10 +80,10 @@ func TestExpectedDeviceFinalRejection(t *testing.T) {
 	c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), "admin", strings.Repeat("a", 8), time.Second)
 	c.ExpectedDeviceID = "unit"
 	var result map[string]any
-	if err := c.FetchData("/", &result); err == nil || requests.Load() != 2 || c.auth != nil {
+	if err := c.FetchData(t.Context(), "/", &result); err == nil || requests.Load() != 2 || c.auth != nil {
 		t.Fatal("expected the retry to end the session")
 	}
-	if err := c.FetchData("/", &result); err != nil || requests.Load() != 3 {
+	if err := c.FetchData(t.Context(), "/", &result); err != nil || requests.Load() != 3 {
 		t.Fatal("expected one new request")
 	}
 }
