@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -70,7 +71,7 @@ func main() {
 	// progress and exit 0, so that only a real failure looks like one.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	logger.Info("Starting Prometheus exporter", slog.String("address", cfg.ListenAddress))
-	err = serve(ctx, srv)
+	err = serve(ctx, srv, shutdownTimeout)
 	stop()
 	if err != nil {
 		logger.Error("HTTP server failed", slog.Any("error", err))
@@ -82,9 +83,10 @@ func main() {
 // shutdownTimeout is how long an intentional stop waits for open requests.
 const shutdownTimeout = 5 * time.Second
 
-// serve runs srv until ctx ends, which is an intentional stop and returns nil.
-// It returns an error when srv cannot listen or stops on its own.
-func serve(ctx context.Context, srv *http.Server) error {
+// serve runs srv until ctx ends, which is an intentional stop and returns nil,
+// even when requests are still open after grace and are cut off. It returns an
+// error when srv cannot listen or stops on its own.
+func serve(ctx context.Context, srv *http.Server, grace time.Duration) error {
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()
 
@@ -92,9 +94,14 @@ func serve(ctx context.Context, srv *http.Server) error {
 	case err := <-failed:
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
 		defer cancel()
-		return srv.Shutdown(shutdownCtx)
+		err := srv.Shutdown(shutdownCtx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			slog.Warn("Closing requests that are still open")
+			return srv.Close()
+		}
+		return err
 	}
 }
 

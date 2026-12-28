@@ -138,7 +138,7 @@ func TestServeFinishesOpenRequests(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	served := make(chan error, 1)
-	go func() { served <- serve(ctx, srv) }()
+	go func() { served <- serve(ctx, srv, time.Minute) }()
 
 	reply := make(chan string, 1)
 	go func() {
@@ -161,6 +161,35 @@ func TestServeFinishesOpenRequests(t *testing.T) {
 	if got := <-reply; got != "done" {
 		t.Errorf("reply = %q, want done", got)
 	}
+	if err := <-served; err != nil {
+		t.Errorf("serve = %v, want nil", err)
+	}
+}
+
+// A request that outlasts the wait does not turn the stop into a failure.
+func TestServeStopsWithARequestStillOpen(t *testing.T) {
+	started := make(chan struct{})
+	srv := &http.Server{
+		Addr:              freeAddress(t),
+		ReadHeaderTimeout: time.Second,
+		Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			close(started)
+			<-r.Context().Done()
+		}),
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	served := make(chan error, 1)
+	go func() { served <- serve(ctx, srv, 10*time.Millisecond) }()
+	go func() {
+		for t.Context().Err() == nil {
+			_, _ = get(t.Context(), "http://"+srv.Addr)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	<-started
+	stop()
 	if err := <-served; err != nil {
 		t.Errorf("serve = %v, want nil", err)
 	}
