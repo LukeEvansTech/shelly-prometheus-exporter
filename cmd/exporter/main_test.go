@@ -37,20 +37,44 @@ func exporter(t *testing.T, addr string) (*exec.Cmd, *strings.Builder) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, os.Args[0], "-config", cfg) // #nosec G204 -- this test binary
+	cmd := exec.CommandContext(ctx, os.Args[0], "-config", cfg) // #nosec G204 G702 -- this test binary
 	cmd.Env = append(os.Environ(), runMain+"=1")
 	out := &strings.Builder{}
 	cmd.Stdout, cmd.Stderr = out, out
 	return cmd, out
 }
 
-// freeAddress returns a loopback address that was free a moment ago.
-func freeAddress(t *testing.T) string {
+func listen(t *testing.T) net.Listener {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	return l
+}
+
+// get returns the body of a 200 reply.
+func get(ctx context.Context, url string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err == nil && resp.StatusCode != http.StatusOK {
+		err = errors.New(resp.Status)
+	}
+	return string(body), err
+}
+
+// freeAddress returns a loopback address that was free a moment ago.
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	l := listen(t)
 	addr := l.Addr().String()
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
@@ -61,13 +85,7 @@ func freeAddress(t *testing.T) string {
 func waitUntilHealthy(t *testing.T, addr string) {
 	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		resp, err := http.Get("http://" + addr + "/health")
-		if err != nil {
-			continue
-		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusOK {
+		if _, err := get(t.Context(), "http://"+addr+"/health"); err == nil {
 			return
 		}
 	}
@@ -75,14 +93,11 @@ func waitUntilHealthy(t *testing.T, addr string) {
 }
 
 func TestOccupiedPortExitsUnsuccessfully(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := listen(t)
 	defer func() { _ = l.Close() }()
 
 	cmd, out := exporter(t, l.Addr().String())
-	err = cmd.Run()
+	err := cmd.Run()
 	exit := new(exec.ExitError)
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		t.Fatalf("err = %v, want exit code 1\n%s", err, out)
@@ -128,15 +143,15 @@ func TestServeFinishesOpenRequests(t *testing.T) {
 	reply := make(chan string, 1)
 	go func() {
 		for {
-			resp, err := http.Get("http://" + srv.Addr)
-			if err != nil {
-				time.Sleep(10 * time.Millisecond) // not listening yet
-				continue
+			body, err := get(t.Context(), "http://"+srv.Addr)
+			if err == nil {
+				reply <- body
+				return
 			}
-			body, _ := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			reply <- string(body)
-			return
+			if t.Context().Err() != nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond) // not listening yet
 		}
 	}()
 

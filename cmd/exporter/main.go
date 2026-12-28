@@ -69,12 +69,11 @@ func main() {
 	// SIGTERM is how a container runtime asks for a stop: finish the scrapes in
 	// progress and exit 0, so that only a real failure looks like one.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	logger.Info("Starting Prometheus exporter", slog.String("address", cfg.ListenAddress))
-	if err := serve(ctx, srv); err != nil {
+	err = serve(ctx, srv)
+	stop()
+	if err != nil {
 		logger.Error("HTTP server failed", slog.Any("error", err))
-		stop()
 		os.Exit(1)
 	}
 	logger.Info("Prometheus exporter stopped")
