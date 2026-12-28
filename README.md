@@ -94,13 +94,14 @@ which readings to trust:
 - `shelly_device_last_successful_poll_timestamp_seconds` is the time of the last complete poll. It is absent until the
   first one.
 
-Both have the label `device_host`. This query lists the devices without a complete poll in the last ten minutes, by
-`device_mac`:
+Both have the label `device_host`. This query lists the hosts without a complete poll in the last ten minutes,
+including those that never had one:
 
 ```promql
-(time() - shelly_device_last_successful_poll_timestamp_seconds > 600)
-  * on (device_host) group_left (device_mac) shelly_device_host_info
+max_over_time(shelly_device_poll_success[10m]) == 0
 ```
+
+`shelly_device_host_info` gives the `device_mac` of a host that was identified since the exporter started.
 
 ### Endpoints
 
