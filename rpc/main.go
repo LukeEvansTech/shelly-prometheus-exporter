@@ -100,10 +100,10 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 					return
 				}
 				err := fetchAndUpdateMetrics(apiClient, device)
-				pollStatus.record(device.Host, err)
 				if err != nil {
 					slog.Error("Error fetching metrics", slog.Any("error", err), slog.String("host", device.Host))
 				}
+				pollStatus.record(device.Host, err)
 			}
 		}
 	}()
