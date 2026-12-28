@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -86,7 +87,7 @@ func (d *fakeDevice) count(uri string) int {
 // scrape returns the lines /metrics serves for one device.
 func scrape(mac string) string {
 	rec := httptest.NewRecorder()
-	promhttp.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	promhttp.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil))
 	var out []string
 	for _, line := range strings.Split(rec.Body.String(), "\n") {
 		if strings.Contains(line, `device_mac="`+mac+`"`) {
