@@ -343,6 +343,7 @@ func TestDeviceKeepsItsSeries(t *testing.T) {
 	}
 	want := []string{
 		`shelly_device_info{app="Plus2PM",device_id="dev",device_mac="AA09",device_name="",fw_version="",model=""}`,
+		`shelly_device_host_info{device_host="` + d.host + `",device_mac="AA09"}`,
 		`shelly_device_auth{device_mac="AA09"}`,
 		`shelly_device_ble{device_mac="AA09"}`,
 		`shelly_device_cloud{device_mac="AA09"}`,
@@ -393,6 +394,72 @@ func TestDeviceKeepsItsSeries(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("series changed\ngot:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// hostInfo returns the host info lines /metrics serves for one device.
+func hostInfo(mac string) []string {
+	var out []string
+	for _, line := range strings.Split(scrape(mac), "\n") {
+		if strings.HasPrefix(line, "shelly_device_host_info{") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func hostInfoLine(host, mac string) string {
+	return `shelly_device_host_info{device_host="` + host + `",device_mac="` + mac + `"} 1`
+}
+
+// The series follows the registration: one per device while it is polled, none
+// after it, and the next host to own the MAC gets its own.
+func TestHostInfoFollowsTheRegistration(t *testing.T) {
+	const mac, info = "AA14", "/rpc/Shelly.GetDeviceInfo"
+	first, second := newFakeDevice(t, mac), newFakeDevice(t, mac)
+	dm := NewDeviceManager()
+	t.Cleanup(dm.DeregisterAll)
+
+	dm.RegisterDevice(&DeviceConfig{Host: first.host}, 10*time.Millisecond)
+	eventually(t, "two polls", func() bool { return first.count("/rpc/WiFi.GetStatus") >= 2 })
+	dm.RegisterDevice(&DeviceConfig{Host: second.host}, 10*time.Millisecond)
+	eventually(t, "two attempts on the second host", func() bool { return second.count(info) >= 2 })
+	if got, want := hostInfo(mac), []string{hostInfoLine(first.host, mac)}; !slices.Equal(got, want) {
+		t.Errorf("while polled: got %v, want %v", got, want)
+	}
+
+	dm.DeregisterDevice(first.host)
+	want := []string{hostInfoLine(second.host, mac)}
+	eventually(t, "the second host to replace the first", func() bool { return slices.Equal(hostInfo(mac), want) })
+
+	dm.DeregisterAll()
+	if got := hostInfo(mac); len(got) != 0 {
+		t.Errorf("after deregistration: got %v, want none", got)
+	}
+}
+
+// A host whose replies carry a new MAC every time still has one series.
+func TestHostInfoDoesNotGrowWithReportedMacs(t *testing.T) {
+	const mac, info = "AA15", "/rpc/Shelly.GetDeviceInfo"
+	d := newFakeDevice(t, mac)
+	t.Cleanup(func() { ShellyGetDeviceInfo.RemoveDeviceHost(d.host) })
+	dm := NewDeviceManager()
+	c := client.NewAPIClient(d.host, "", "", time.Second)
+	device := &DeviceConfig{Host: d.host}
+	if err := dm.identify(c, device); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []string{"BB15", "BC15", "BD15"} {
+		d.set(info, `{"mac": "`+other+`"}`)
+		if err := dm.identify(c, device); err == nil {
+			t.Errorf("accepted %s", other)
+		}
+		if got := hostInfo(other); len(got) != 0 {
+			t.Errorf("unexpected series: %v", got)
+		}
+	}
+	if got, want := hostInfo(mac), []string{hostInfoLine(d.host, mac)}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 

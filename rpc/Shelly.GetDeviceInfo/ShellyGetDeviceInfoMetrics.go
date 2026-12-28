@@ -10,6 +10,7 @@ import (
 
 type ShellyGetDeviceInfoMetrics struct {
 	DeviceInfo  *labelset.Gauge
+	HostInfo    *prometheus.GaugeVec
 	AuthEnabled *prometheus.GaugeVec
 }
 
@@ -23,6 +24,12 @@ func RegisterShellyGetDeviceInfoMetrics() {
 			Name:      "info",
 			Help:      "Static device information exposed as labels (model, firmware version, app).",
 		}, []string{"device_name", "device_id", "device_mac", "model", "fw_version", "app"})),
+		HostInfo: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "shelly",
+			Subsystem: "device",
+			Name:      "host_info",
+			Help:      "Configured host each device is polled through, exposed as labels.",
+		}, []string{"device_mac", "device_host"}),
 		AuthEnabled: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "shelly",
 			Subsystem: "device",
@@ -34,6 +41,7 @@ func RegisterShellyGetDeviceInfoMetrics() {
 	prometheus.MustRegister(
 		metrics.AuthEnabled,
 		metrics.DeviceInfo,
+		metrics.HostInfo,
 	)
 }
 
@@ -55,6 +63,18 @@ func FetchDeviceInfo(apiClient *client.APIClient) (client.ShellyGetDeviceInfoRes
 // checked.
 func ExportDeviceInfo(info client.ShellyGetDeviceInfoResponse) {
 	metrics.UpdateMetrics(info)
+}
+
+// ExportDeviceHost pairs deviceMac, which the caller has checked, with the
+// configured host the device is polled through. A host has one series at most.
+func ExportDeviceHost(deviceMac, host string) {
+	RemoveDeviceHost(host)
+	metrics.HostInfo.WithLabelValues(deviceMac, host).Set(1)
+}
+
+// RemoveDeviceHost drops the series of a host that is no longer polled.
+func RemoveDeviceHost(host string) {
+	metrics.HostInfo.DeletePartialMatch(prometheus.Labels{"device_host": host})
 }
 
 // UpdateShellyGetDeviceInfoMetrics fetches device info and exports it only if

@@ -77,6 +77,13 @@ the configured host on every poll. The `switch_id` and `cover_id` labels are the
 
 After you replace a device, or when devices swap addresses, restart the exporter.
 
+`shelly_device_host_info` pairs each `device_mac` with the configured host it is polled through, as `device_host`. This
+query lists every MAC that was seen under more than one host in the last seven days, for example after a device moved:
+
+```promql
+count by (device_mac) (count by (device_mac, device_host) (last_over_time(shelly_device_host_info[7d]))) > 1
+```
+
 ### Endpoints
 
 | Path       | Description        |
@@ -124,6 +131,7 @@ After you replace a device, or when devices swap addresses, restart the exporter
 | Metric                    | Labels                                                                 | Description                  |
 | ------------------------- | ---------------------------------------------------------------------- | ---------------------------- |
 | `shelly_device_info`      | `device_name`, `device_id`, `device_mac`, `model`, `fw_version`, `app` | Static device information    |
+| `shelly_device_host_info` | `device_mac`, `device_host`                                            | Configured host of a device  |
 | `shelly_device_auth`      | `device_mac`                                                           | Authentication enabled       |
 | `shelly_device_ble`       | `device_mac`                                                           | BLE enabled                  |
 | `shelly_device_cloud`     | `device_mac`                                                           | Cloud enabled                |
