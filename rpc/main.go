@@ -67,6 +67,7 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 		defer func() {
 			dm.mu.Lock()
 			defer dm.mu.Unlock()
+			ShellyGetDeviceInfo.RemoveDeviceHost(device.Host)
 			delete(dm.devices, device.Host)
 			maps.DeleteFunc(dm.macs, func(_, owner string) bool { return owner == device.Host })
 			close(worker.done)
@@ -121,6 +122,7 @@ func (dm *DeviceManager) identify(apiClient *client.APIClient, device *DeviceCon
 	}
 	info.Mac = device.Mac
 	ShellyGetDeviceInfo.ExportDeviceInfo(info)
+	ShellyGetDeviceInfo.ExportDeviceHost(device.Mac, device.Host)
 
 	// Discover available components from Shelly.GetStatus keys
 	switchIDs, coverIDs, err := apiClient.DiscoverComponents(device.Mac)
