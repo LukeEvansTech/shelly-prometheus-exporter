@@ -84,6 +84,25 @@ query lists every MAC that was seen under more than one host in the last seven d
 count by (device_mac) (count by (device_mac, device_host) (last_over_time(shelly_device_host_info[7d]))) > 1
 ```
 
+### Failed polls
+
+When a device stops answering, its readings keep their last value until it answers again. When a poll fails partway,
+the readings before the failure are new and the rest are from an earlier poll. Two series per configured host show
+which readings to trust:
+
+- `shelly_device_poll_success` is 1 after a poll that returned every reading, and 0 after any other.
+- `shelly_device_last_successful_poll_timestamp_seconds` is the time of the last complete poll. It is absent until the
+  first one.
+
+Both have the label `device_host`. This query lists the hosts without a complete poll in the last ten minutes,
+including those that never had one:
+
+```promql
+max_over_time(shelly_device_poll_success[10m]) == 0
+```
+
+`shelly_device_host_info` gives the `device_mac` of a host that was identified since the exporter started.
+
 ### Endpoints
 
 | Path       | Description        |
@@ -128,20 +147,22 @@ count by (device_mac) (count by (device_mac, device_host) (last_over_time(shelly
 
 ### System Metrics
 
-| Metric                    | Labels                                                                 | Description                  |
-| ------------------------- | ---------------------------------------------------------------------- | ---------------------------- |
-| `shelly_device_info`      | `device_name`, `device_id`, `device_mac`, `model`, `fw_version`, `app` | Static device information    |
-| `shelly_device_host_info` | `device_mac`, `device_host`                                            | Configured host of a device  |
-| `shelly_device_auth`      | `device_mac`                                                           | Authentication enabled       |
-| `shelly_device_ble`       | `device_mac`                                                           | BLE enabled                  |
-| `shelly_device_cloud`     | `device_mac`                                                           | Cloud enabled                |
-| `shelly_device_eth`       | `device_mac`                                                           | Ethernet enabled             |
-| `shelly_device_wifi_sta`  | `device_mac`                                                           | Wi-Fi station enabled        |
-| `shelly_device_wifi_ap`   | `device_mac`                                                           | Wi-Fi AP enabled             |
-| `shelly_system_uptime`    | `device_mac`                                                           | System uptime in seconds     |
-| `shelly_system_ram`       | `device_mac`, `kind`                                                   | RAM free/max in bytes        |
-| `shelly_system_fs`        | `device_mac`, `kind`                                                   | Filesystem free/max in bytes |
-| `shelly_system_wifi_rssi` | `device_mac`, `ssid`, `sta_ip`                                         | Wi-Fi signal strength in dBm |
+| Metric                                                 | Labels                                                                 | Description                         |
+| ------------------------------------------------------ | ---------------------------------------------------------------------- | ----------------------------------- |
+| `shelly_device_info`                                   | `device_name`, `device_id`, `device_mac`, `model`, `fw_version`, `app` | Static device information           |
+| `shelly_device_host_info`                              | `device_mac`, `device_host`                                            | Configured host of a device         |
+| `shelly_device_poll_success`                           | `device_host`                                                          | Last poll returned every reading    |
+| `shelly_device_last_successful_poll_timestamp_seconds` | `device_host`                                                          | Unix time of the last complete poll |
+| `shelly_device_auth`                                   | `device_mac`                                                           | Authentication enabled              |
+| `shelly_device_ble`                                    | `device_mac`                                                           | BLE enabled                         |
+| `shelly_device_cloud`                                  | `device_mac`                                                           | Cloud enabled                       |
+| `shelly_device_eth`                                    | `device_mac`                                                           | Ethernet enabled                    |
+| `shelly_device_wifi_sta`                               | `device_mac`                                                           | Wi-Fi station enabled               |
+| `shelly_device_wifi_ap`                                | `device_mac`                                                           | Wi-Fi AP enabled                    |
+| `shelly_system_uptime`                                 | `device_mac`                                                           | System uptime in seconds            |
+| `shelly_system_ram`                                    | `device_mac`, `kind`                                                   | RAM free/max in bytes               |
+| `shelly_system_fs`                                     | `device_mac`, `kind`                                                   | Filesystem free/max in bytes        |
+| `shelly_system_wifi_rssi`                              | `device_mac`, `ssid`, `sta_ip`                                         | Wi-Fi signal strength in dBm        |
 
 ## Tested Devices
 

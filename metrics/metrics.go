@@ -23,6 +23,7 @@ func Register(cfg *config.YamlConfig) {
 	SwitchGetStatus.RegisterSwitchGetStatusMetrics()
 	SwitchGetConfig.RegisterSwitchGetConfigMetrics()
 	WiFiGetStatus.RegisterWiFiGetStatusMetrics()
+	rpc.RegisterPollStatusMetrics()
 
 	dm := rpc.NewDeviceManager()
 
