@@ -53,22 +53,23 @@ func RegisterShellyGetStatusMetrics() {
 	)
 }
 
-// UpdateShellyStatusMetrics exports the reply only if it carries deviceMac.
-func UpdateShellyStatusMetrics(apiClient *client.APIClient, deviceMac string) error {
+// UpdateShellyStatusMetrics exports the reply only if it carries deviceMac. It
+// returns the switch and cover components the device has now.
+func UpdateShellyStatusMetrics(apiClient *client.APIClient, deviceMac string) (switchIDs, coverIDs []int, err error) {
 	var config client.ShellyGetStatusResponse
-	err := apiClient.FetchData("/rpc/Shelly.GetStatus", &config)
+	err = apiClient.FetchData("/rpc/Shelly.GetStatus", &config)
 	if err != nil {
-		return fmt.Errorf("error fetching config: %w", err)
+		return nil, nil, fmt.Errorf("error fetching config: %w", err)
 	}
 
 	if err := client.CheckMac(deviceMac, config.Sys.MAC); err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	config.Sys.MAC = deviceMac
 	metrics.UpdateMetrics(config)
 
-	return nil
+	return config.SwitchIDs, config.CoverIDs, nil
 }
 
 func (m *ShellyGetStatusMetrics) UpdateMetrics(status client.ShellyGetStatusResponse) {

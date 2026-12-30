@@ -8,7 +8,7 @@ Shelly Prometheus Exporter is a Go-based application that collects metrics from 
 
 The upstream exporter hard-codes supported device types (`PlusPlugS`, `Plus2PM`, `Mini1G3`), meaning any other Shelly device (e.g. `PlusPlugUK`, `PlugSG3`, Gen4 devices) silently produces no switch/cover metrics.
 
-This fork replaces the device-type switch statement with **dynamic component discovery**: on registration, the exporter parses the keys from `Shelly.GetStatus` (e.g. `switch:0`, `cover:0`) to determine which components a device has. This means **all Gen2, Gen3, and Gen4 devices work automatically** without code changes per device type.
+This fork replaces the device-type switch statement with **dynamic component discovery**: the exporter parses the keys from `Shelly.GetStatus` (e.g. `switch:0`, `cover:0`) to determine which components a device has. It does so on every poll, so a device that changes profile is followed without a restart. This means **all Gen2, Gen3, and Gen4 devices work automatically** without code changes per device type.
 
 ### Changes from upstream
 

@@ -644,3 +644,73 @@ func TestOneMacBelongsToOneHost(t *testing.T) {
 		t.Error("retained config took the second host's MAC")
 	}
 }
+
+// A device that changes from the switch to the cover profile keeps its MAC. Its
+// new component is polled and the old one leaves no series behind.
+func TestChangedProfileIsPickedUp(t *testing.T) {
+	const mac = "AA40"
+	const status, oldSwitch, newCover = "/rpc/Shelly.GetStatus", "/rpc/Switch.GetStatus?id=0", "/rpc/Cover.GetStatus?id=0"
+	d := newFakeDevice(t, mac)
+	reply := func(component string) string {
+		return `{"` + component + `": {}, "sys": {"mac": "` + mac + `", "uptime": 1}, "wifi": {"rssi": -61}}`
+	}
+	d.set(status, reply("switch:0"))
+	dm := NewDeviceManager()
+	t.Cleanup(dm.DeregisterAll)
+	dm.RegisterDevice(&DeviceConfig{Host: d.host}, 10*time.Millisecond)
+	eventually(t, "the switch series", func() bool { return strings.Contains(scrape(mac), "shelly_switch_auto_on{") })
+
+	d.mu.Lock() // the profile changes between two calls, not between two set calls
+	d.bodies[status] = reply("cover:0")
+	d.bodies[newCover] = `{"id": 0, "state": "open", "current_pos": 70}`
+	delete(d.bodies, oldSwitch)
+	delete(d.bodies, "/rpc/Switch.GetConfig?id=0")
+	d.mu.Unlock()
+
+	eventually(t, "the cover series", func() bool {
+		return strings.Contains(scrape(mac), `shelly_cover_position{cover_id="0",device_mac="AA40"} 70`)
+	})
+	if got := scrape(mac); strings.Contains(got, "shelly_switch_") {
+		t.Errorf("series of the old switch are still served:\n%s", got)
+	}
+	switchCalls, polls := d.count(oldSwitch), d.count("/rpc/WiFi.GetStatus")
+	eventually(t, "two more complete polls", func() bool { return d.count("/rpc/WiFi.GetStatus") >= polls+2 })
+	if n := d.count(oldSwitch); n != switchCalls {
+		t.Errorf("the old switch was asked for %d more times", n-switchCalls)
+	}
+}
+
+// One component going away leaves the others of the same device alone, and it
+// can come back.
+func TestOnlyTheMissingSwitchIsDropped(t *testing.T) {
+	const mac, status = "AA41", "/rpc/Shelly.GetStatus"
+	d := newFakeDevice(t, mac)
+	both := `{"switch:0": {}, "switch:1": {}, "sys": {"mac": "` + mac + `"}}`
+	d.set(status, both)
+	d.set("/rpc/Switch.GetStatus?id=1", `{"id": 1, "output": true}`)
+	d.set("/rpc/Switch.GetConfig?id=1", `{"id": 1, "auto_on": true, "auto_on_delay": 5}`)
+	c := client.NewAPIClient(d.host, "", "", time.Second)
+	device := &DeviceConfig{Host: d.host, Mac: mac}
+	check := func(first, second bool) {
+		t.Helper()
+		if err := fetchAndUpdateMetrics(c, device); err != nil {
+			t.Fatal(err)
+		}
+		got := scrape(mac)
+		for id, want := range map[string]bool{"0": first, "1": second} {
+			for _, name := range []string{"shelly_switch_state{", "shelly_switch_auto_on{"} {
+				found := slices.ContainsFunc(strings.Split(got, "\n"), func(line string) bool {
+					return strings.HasPrefix(line, name) && strings.Contains(line, `switch_id="`+id+`"`)
+				})
+				if found != want {
+					t.Errorf("%s switch %s: served = %v, want %v", name, id, found, want)
+				}
+			}
+		}
+	}
+	check(true, true)
+	d.set(status, `{"switch:0": {}, "sys": {"mac": "`+mac+`"}}`)
+	check(true, false)
+	d.set(status, both)
+	check(true, true)
+}
