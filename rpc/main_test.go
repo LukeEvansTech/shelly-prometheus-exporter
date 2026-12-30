@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -87,7 +88,7 @@ func (d *fakeDevice) count(uri string) int {
 // scrape returns the lines /metrics serves for one device.
 func scrape(mac string) string {
 	rec := httptest.NewRecorder()
-	promhttp.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	promhttp.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil))
 	var out []string
 	for _, line := range strings.Split(rec.Body.String(), "\n") {
 		if strings.Contains(line, `device_mac="`+mac+`"`) {
@@ -100,7 +101,7 @@ func scrape(mac string) string {
 func poll(t *testing.T, d *fakeDevice, mac string) error {
 	t.Helper()
 	c := client.NewAPIClient(d.host, "", "", time.Second)
-	return fetchAndUpdateMetrics(c, &DeviceConfig{Mac: mac, SwitchIDs: []int{0}, CoverIDs: []int{1}})
+	return fetchAndUpdateMetrics(t.Context(), c, &DeviceConfig{Mac: mac, SwitchIDs: []int{0}, CoverIDs: []int{1}})
 }
 
 func TestPollExportsEveryReading(t *testing.T) {
@@ -203,62 +204,71 @@ func TestRegisterDevicePollsUntilDeregistered(t *testing.T) {
 	}
 }
 
-func TestDeregisterDuringIdentification(t *testing.T) {
-	for _, all := range []bool{false, true} {
-		started, release := make(chan struct{}), make(chan struct{})
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/rpc/Shelly.GetDeviceInfo" {
-				close(started)
-				<-release
-				_, _ = w.Write([]byte(`{"mac":"CC21"}`))
-				return
+// Deregistration cancels the request in progress: it does not wait for a silent
+// device, and the MAC is free for another host.
+func TestDeregisterCancelsARequestInProgress(t *testing.T) {
+	const info, wifi = "/rpc/Shelly.GetDeviceInfo", "/rpc/WiFi.GetStatus"
+	for _, tc := range []struct {
+		name, mac, silent string
+		all               bool
+	}{
+		{name: "identification", mac: "CC21", silent: info},
+		{name: "identification, all", mac: "CC23", silent: info, all: true},
+		{name: "poll", mac: "CC24", silent: wifi},
+		{name: "poll, all", mac: "CC25", silent: wifi, all: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newFakeDevice(t, tc.mac)
+			started := make(chan struct{})
+			once := sync.OnceFunc(func() { close(started) })
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != tc.silent {
+					d.mu.Lock()
+					defer d.mu.Unlock()
+					_, _ = w.Write([]byte(d.bodies[r.URL.RequestURI()]))
+					return
+				}
+				once()
+				<-r.Context().Done() // answers nothing until the exporter gives up
+			}))
+			t.Cleanup(srv.Close)
+			dm := NewDeviceManager()
+			host := strings.TrimPrefix(srv.URL, "http://")
+			dm.RegisterDevice(&DeviceConfig{Host: host}, 10*time.Millisecond)
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the request did not start")
 			}
-			t.Error("discovery continued after deregistration")
-		}))
-		t.Cleanup(srv.Close)
-		unblock := sync.OnceFunc(func() { close(release) })
-		t.Cleanup(unblock)
-		dm := NewDeviceManager()
-		host := strings.TrimPrefix(srv.URL, "http://")
-		dm.RegisterDevice(&DeviceConfig{Host: host}, time.Hour)
-		select {
-		case <-started:
-		case <-time.After(5 * time.Second):
-			t.Fatal("identification did not start")
-		}
-		stopped := make(chan struct{})
-		go func() {
-			if all {
+
+			begin := time.Now()
+			if tc.all {
 				dm.DeregisterAll()
 			} else {
 				dm.DeregisterDevice(host)
 			}
-			close(stopped)
-		}()
-		// Wait until the manager has acted on the stop request before replying.
-		eventually(t, "the worker to start stopping", func() bool {
-			dm.mu.Lock()
-			defer dm.mu.Unlock()
-			worker := dm.devices[host]
-			if worker == nil {
-				t.Fatal("released a registration with a pending read")
+			// The client itself gives up after ten seconds.
+			if took := time.Since(begin); took > 5*time.Second {
+				t.Errorf("deregistration took %s", took)
 			}
-			return worker.stopping
+			if err := dm.pinMac(&DeviceConfig{Host: "other"}, tc.mac); err != nil {
+				t.Error(err)
+			}
 		})
-		select {
-		case <-stopped:
-			t.Fatal("deregistration returned with a pending read")
-		default:
-		}
-		unblock()
-		select {
-		case <-stopped:
-		case <-time.After(5 * time.Second):
-			t.Fatal("deregistration did not finish")
-		}
-		if err := dm.pinMac(&DeviceConfig{Host: "other"}, "CC21"); err != nil {
-			t.Fatal(err)
-		}
+	}
+}
+
+// A reply can be complete just before the cancel. It must not pin the MAC.
+func TestLateReplyDoesNotPinTheMac(t *testing.T) {
+	const mac = "CC26"
+	dm := NewDeviceManager()
+	dm.devices["host"] = &deviceWorker{stopping: true}
+	device := &DeviceConfig{Host: "host"}
+	if err := dm.pinMac(device, mac); err == nil || device.Mac != "" {
+		t.Fatalf("err = %v, device.Mac = %q, want a refusal and no pin", err, device.Mac)
+	}
+	if err := dm.pinMac(&DeviceConfig{Host: "other"}, mac); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -447,12 +457,12 @@ func TestHostInfoDoesNotGrowWithReportedMacs(t *testing.T) {
 	dm := NewDeviceManager()
 	c := client.NewAPIClient(d.host, "", "", time.Second)
 	device := &DeviceConfig{Host: d.host}
-	if err := dm.identify(c, device); err != nil {
+	if err := dm.identify(t.Context(), c, device); err != nil {
 		t.Fatal(err)
 	}
 	for _, other := range []string{"BB15", "BC15", "BD15"} {
 		d.set(info, `{"mac": "`+other+`"}`)
-		if err := dm.identify(c, device); err == nil {
+		if err := dm.identify(t.Context(), c, device); err == nil {
 			t.Errorf("accepted %s", other)
 		}
 		if got := hostInfo(other); len(got) != 0 {
@@ -470,7 +480,7 @@ func TestMacCaseKeepsOneOwnerAndOneLabel(t *testing.T) {
 	dm := NewDeviceManager()
 	c := client.NewAPIClient(d.host, "", "", time.Second)
 	device := &DeviceConfig{Host: d.host}
-	if err := dm.identify(c, device); err != nil {
+	if err := dm.identify(t.Context(), c, device); err != nil {
 		t.Fatal(err)
 	}
 	if err := dm.pinMac(&DeviceConfig{Host: "other"}, later); err == nil {
@@ -479,10 +489,10 @@ func TestMacCaseKeepsOneOwnerAndOneLabel(t *testing.T) {
 	for _, uri := range []string{"/rpc/Shelly.GetDeviceInfo", "/rpc/Shelly.GetStatus", "/rpc/Shelly.GetConfig"} {
 		d.set(uri, strings.ReplaceAll(d.bodies[uri], first, later))
 	}
-	if err := dm.identify(c, device); err != nil {
+	if err := dm.identify(t.Context(), c, device); err != nil {
 		t.Fatal(err)
 	}
-	if err := fetchAndUpdateMetrics(c, device); err != nil {
+	if err := fetchAndUpdateMetrics(t.Context(), c, device); err != nil {
 		t.Fatal(err)
 	}
 	if device.Mac != first || strings.TrimSpace(scrape(later)) != "" {
@@ -541,7 +551,7 @@ func TestIdentifyChecksStatusBeforeSavingComponents(t *testing.T) {
 		`{"cover:9":{}}`,
 	} {
 		d.set(status, body)
-		if err := dm.identify(c, device); err == nil {
+		if err := dm.identify(t.Context(), c, device); err == nil {
 			t.Fatal("accepted status without the pinned identity")
 		}
 		if len(device.SwitchIDs)+len(device.CoverIDs) != 0 {
@@ -549,7 +559,7 @@ func TestIdentifyChecksStatusBeforeSavingComponents(t *testing.T) {
 		}
 	}
 	d.set(status, good)
-	if err := dm.identify(c, device); err != nil {
+	if err := dm.identify(t.Context(), c, device); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(device.SwitchIDs, []int{0}) || !slices.Equal(device.CoverIDs, []int{1}) {
@@ -693,7 +703,7 @@ func TestOnlyTheMissingSwitchIsDropped(t *testing.T) {
 	device := &DeviceConfig{Host: d.host, Mac: mac}
 	check := func(first, second bool) {
 		t.Helper()
-		if err := fetchAndUpdateMetrics(c, device); err != nil {
+		if err := fetchAndUpdateMetrics(t.Context(), c, device); err != nil {
 			t.Fatal(err)
 		}
 		got := scrape(mac)

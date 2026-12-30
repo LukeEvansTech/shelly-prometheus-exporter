@@ -22,6 +22,7 @@ linters:
     - gosec # security; caught the missing HTTP server timeouts (G114) in #29
     - misspell # typos in comments and strings
     - nilerr # `return nil` after checking a non-nil error
+    - noctx # requests without a context, which deregistration cannot cancel
     - revive # curated below
     - usestdlibvars # http.MethodGet etc. instead of string literals
     - wastedassign # assignments never read
@@ -60,14 +61,6 @@ linters:
         - name: unused-receiver
         - name: var-declaration
         - name: var-naming
-
-# Deliberately NOT enabled, tracked instead of silently dropped:
-#   noctx -- client.APIClient builds requests with http.NewRequest, so a device
-#   poll cannot be cancelled when the device is deregistered. The http.Client
-#   already carries a 10s timeout so nothing hangs indefinitely; threading a
-#   context through FetchData/DiscoverComponents and every rpc/* caller is a
-#   real change with its own blast radius. Tracked as #37 rather than papered
-#   over with context.Background().
 
 formatters:
   enable:

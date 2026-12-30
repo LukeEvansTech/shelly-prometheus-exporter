@@ -76,7 +76,7 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 		}()
 		// Off the caller's goroutine, so a silent device cannot hold up the HTTP
 		// server. A device that is down now is identified on a later tick.
-		identified := dm.identify(apiClient, device) == nil
+		identified := dm.identify(ctx, apiClient, device) == nil
 
 		ticker := time.NewTicker(updateInterval)
 		defer ticker.Stop()
@@ -92,7 +92,7 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 					return
 				}
 				if !identified {
-					if dm.identify(apiClient, device) != nil {
+					if dm.identify(ctx, apiClient, device) != nil {
 						continue
 					}
 					identified = true
@@ -100,7 +100,7 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 				if ctx.Err() != nil {
 					return
 				}
-				err := fetchAndUpdateMetrics(apiClient, device)
+				err := fetchAndUpdateMetrics(ctx, apiClient, device)
 				if err != nil {
 					slog.Error("Error fetching metrics", slog.Any("error", err), slog.String("host", device.Host))
 				}
@@ -112,8 +112,8 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 
 // identify reads what the device is and which components it has. It logs a
 // failure itself, since both callers just try again on the next tick.
-func (dm *DeviceManager) identify(apiClient *client.APIClient, device *DeviceConfig) error {
-	info, err := ShellyGetDeviceInfo.FetchDeviceInfo(apiClient)
+func (dm *DeviceManager) identify(ctx context.Context, apiClient *client.APIClient, device *DeviceConfig) error {
+	info, err := ShellyGetDeviceInfo.FetchDeviceInfo(ctx, apiClient)
 	if err != nil {
 		slog.Error("Failed to identify device (unreachable), will retry", slog.Any("error", err), slog.String("host", device.Host))
 		pollStatus.record(device.Host, err)
@@ -130,7 +130,7 @@ func (dm *DeviceManager) identify(apiClient *client.APIClient, device *DeviceCon
 	ShellyGetDeviceInfo.ExportDeviceHost(device.Mac, device.Host)
 
 	// Discover available components from Shelly.GetStatus keys
-	switchIDs, coverIDs, err := apiClient.DiscoverComponents(device.Mac)
+	switchIDs, coverIDs, err := apiClient.DiscoverComponents(ctx, device.Mac)
 	if err != nil {
 		slog.Error("Failed to discover components, will retry", slog.Any("error", err), slog.String("host", device.Host))
 		pollStatus.record(device.Host, err)
@@ -177,7 +177,8 @@ func (dm *DeviceManager) pinMac(device *DeviceConfig, mac string) error {
 	return nil
 }
 
-// DeregisterDevice stops the metrics update loop for a device and frees its MAC.
+// DeregisterDevice stops the metrics update loop for a device and frees its
+// MAC. A request in progress is cancelled, so a silent device does not hold it up.
 func (dm *DeviceManager) DeregisterDevice(host string) {
 	dm.mu.Lock()
 	worker := dm.devices[host]
@@ -232,21 +233,21 @@ func setComponents(device *DeviceConfig, switchIDs, coverIDs []int) {
 }
 
 // fetchAndUpdateMetrics fetches data from the API and updates Prometheus metrics.
-func fetchAndUpdateMetrics(apiClient *client.APIClient, device *DeviceConfig) error {
+func fetchAndUpdateMetrics(ctx context.Context, apiClient *client.APIClient, device *DeviceConfig) error {
 	slog.Info("Fetching and updating metrics")
 
-	err := ShellyGetDeviceInfo.UpdateShellyGetDeviceInfoMetrics(apiClient, device.Mac)
+	err := ShellyGetDeviceInfo.UpdateShellyGetDeviceInfoMetrics(ctx, apiClient, device.Mac)
 	if err != nil {
 		return fmt.Errorf("failed to update device information metrics: %w", err)
 	}
 
-	switchIDs, coverIDs, err := ShellyGetStatus.UpdateShellyStatusMetrics(apiClient, device.Mac)
+	switchIDs, coverIDs, err := ShellyGetStatus.UpdateShellyStatusMetrics(ctx, apiClient, device.Mac)
 	if err != nil {
 		return fmt.Errorf("failed to update device information metrics: %w", err)
 	}
 	setComponents(device, switchIDs, coverIDs)
 
-	err = ShellyGetConfig.UpdateShellyGetConfigMetrics(apiClient, device.Mac)
+	err = ShellyGetConfig.UpdateShellyGetConfigMetrics(ctx, apiClient, device.Mac)
 	if err != nil {
 		return fmt.Errorf("failed to update config metrics: %w", err)
 	}
@@ -254,21 +255,21 @@ func fetchAndUpdateMetrics(apiClient *client.APIClient, device *DeviceConfig) er
 	slog.Debug("Device type:", slog.String("type", device.Type))
 
 	for _, switchID := range device.SwitchIDs {
-		if err := SwitchGetStatus.UpdateSwitchGetStatusMetrics(apiClient, switchID, device.Mac); err != nil {
+		if err := SwitchGetStatus.UpdateSwitchGetStatusMetrics(ctx, apiClient, switchID, device.Mac); err != nil {
 			return fmt.Errorf("failed to update switch %d status metrics: %w", switchID, err)
 		}
-		if err := SwitchGetConfig.UpdateSwitchGetConfigMetrics(apiClient, switchID, device.Mac); err != nil {
+		if err := SwitchGetConfig.UpdateSwitchGetConfigMetrics(ctx, apiClient, switchID, device.Mac); err != nil {
 			return fmt.Errorf("failed to update switch %d config metrics: %w", switchID, err)
 		}
 	}
 
 	for _, coverID := range device.CoverIDs {
-		if err := CoverGetStatus.UpdateCoverGetStatusMetrics(apiClient, coverID, device.Mac); err != nil {
+		if err := CoverGetStatus.UpdateCoverGetStatusMetrics(ctx, apiClient, coverID, device.Mac); err != nil {
 			return fmt.Errorf("failed to update cover %d metrics: %w", coverID, err)
 		}
 	}
 
-	if err := WiFiGetStatus.UpdateWiFiGetStatusMetrics(apiClient, device.Mac); err != nil {
+	if err := WiFiGetStatus.UpdateWiFiGetStatusMetrics(ctx, apiClient, device.Mac); err != nil {
 		return fmt.Errorf("failed to update wifi metrics: %w", err)
 	}
 

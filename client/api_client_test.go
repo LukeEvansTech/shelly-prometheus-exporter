@@ -61,7 +61,7 @@ func TestFetchDataDigestAuth(t *testing.T) {
 	var out struct {
 		Value int `json:"value"`
 	}
-	if err := c.FetchData("/rpc/Shelly.GetStatus", &out); err != nil {
+	if err := c.FetchData(t.Context(), "/rpc/Shelly.GetStatus", &out); err != nil {
 		t.Fatalf("FetchData: %v", err)
 	}
 	if out.Value != 42 {
@@ -94,7 +94,7 @@ func TestFetchDataReusesCachedChallenge(t *testing.T) {
 	c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), user, pass, 5*time.Second)
 	var out map[string]any
 	for i := 0; i < 3; i++ {
-		if err := c.FetchData("/rpc/Shelly.GetStatus", &out); err != nil {
+		if err := c.FetchData(t.Context(), "/rpc/Shelly.GetStatus", &out); err != nil {
 			t.Fatalf("request %d: %v", i, err)
 		}
 	}
@@ -117,7 +117,7 @@ func TestFetchDataNoPasswordSendsNoAuth(t *testing.T) {
 	var out struct {
 		Value int `json:"value"`
 	}
-	if err := c.FetchData("/rpc/Shelly.GetStatus", &out); err != nil {
+	if err := c.FetchData(t.Context(), "/rpc/Shelly.GetStatus", &out); err != nil {
 		t.Fatalf("FetchData: %v", err)
 	}
 	if out.Value != 7 {
@@ -136,7 +136,7 @@ func TestFetchDataWrongPasswordSurfacesError(t *testing.T) {
 
 	c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), "admin", "wrong", 5*time.Second)
 	var out map[string]any
-	err := c.FetchData("/rpc/Shelly.GetStatus", &out)
+	err := c.FetchData(t.Context(), "/rpc/Shelly.GetStatus", &out)
 	if err == nil {
 		t.Fatal("expected an error for a rejected password, got nil")
 	}
@@ -166,13 +166,13 @@ func TestFetchDataErrors(t *testing.T) {
 		var out struct {
 			ID int `json:"id"`
 		}
-		if err := c.FetchData(path, &out); err == nil {
+		if err := c.FetchData(t.Context(), path, &out); err == nil {
 			t.Errorf("%s: want an error, got %+v", path, out)
 		}
 	}
 
 	c.BaseURL = "127.0.0.1:0"
-	if err := c.FetchData("/rpc/any", &struct{}{}); err == nil {
+	if err := c.FetchData(t.Context(), "/rpc/any", &struct{}{}); err == nil {
 		t.Error("unreachable device: want an error")
 	}
 }
@@ -194,7 +194,7 @@ func TestFetchDataLimitsResponseSize(t *testing.T) {
 		var out struct {
 			Value string `json:"value"`
 		}
-		if err := c.FetchData(path, &out); err != nil {
+		if err := c.FetchData(t.Context(), path, &out); err != nil {
 			t.Errorf("%s: %v", path, err)
 		}
 		if out.Value == "" {
@@ -203,7 +203,7 @@ func TestFetchDataLimitsResponseSize(t *testing.T) {
 	}
 
 	var out map[string]any
-	err := c.FetchData("/rpc/over", &out)
+	err := c.FetchData(t.Context(), "/rpc/over", &out)
 	if err == nil {
 		t.Fatal("reply over the limit: want an error")
 	}
@@ -261,7 +261,7 @@ func TestFetchDataRetriesAfterLongChallengeBody(t *testing.T) {
 	var out struct {
 		Value int `json:"value"`
 	}
-	if err := c.FetchData("/rpc/Shelly.GetStatus", &out); err != nil {
+	if err := c.FetchData(t.Context(), "/rpc/Shelly.GetStatus", &out); err != nil {
 		t.Fatalf("FetchData: %v", err)
 	}
 	if out.Value != 42 {
@@ -282,7 +282,7 @@ func TestFetchDataLimitsDecompressedReply(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), "", "", 5*time.Second)
-	err := c.FetchData("/rpc/Shelly.GetStatus", &struct{}{})
+	err := c.FetchData(t.Context(), "/rpc/Shelly.GetStatus", &struct{}{})
 	if err == nil || !strings.Contains(err.Error(), "longer than") {
 		t.Fatalf("expected a size error after decompression, got %v", err)
 	}
@@ -317,7 +317,7 @@ func TestFetchDataDoesNotFollowRedirects(t *testing.T) {
 
 			c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), "", "", 5*time.Second)
 			var out map[string]any
-			err := c.FetchData("/rpc/Shelly.GetStatus", &out)
+			err := c.FetchData(t.Context(), "/rpc/Shelly.GetStatus", &out)
 			if err == nil {
 				t.Fatalf("want an error, got %v", out)
 			}
@@ -348,7 +348,7 @@ func TestFetchDataDoesNotFollowRedirectAfterDigestRetry(t *testing.T) {
 
 	c := NewAPIClient(strings.TrimPrefix(srv.URL, "http://"), user, pass, 5*time.Second)
 	var out map[string]any
-	err := c.FetchData("/rpc/Shelly.GetStatus", &out)
+	err := c.FetchData(t.Context(), "/rpc/Shelly.GetStatus", &out)
 	if !authed {
 		t.Fatal("server never accepted a valid digest response")
 	}
@@ -381,7 +381,7 @@ func TestFetchDataAnswersANewChallengeAfterReboot(t *testing.T) {
 	} {
 		nonce = step.nonce
 		var out struct{ NC string }
-		if err := c.FetchData("/rpc/x", &out); err != nil {
+		if err := c.FetchData(t.Context(), "/rpc/x", &out); err != nil {
 			t.Fatalf("nonce %q: %v", step.nonce, err)
 		}
 		if out.NC != step.wantNC {
@@ -402,7 +402,7 @@ func TestDiscoverComponents(t *testing.T) {
 	c := serve(t, map[string]string{"/rpc/Shelly.GetStatus": `{
 		"switch:10": {}, "switch:2": {}, "cover:0": {}, "input:0": {}, "sys": {"mac": "CC20"}, "switch:x": {}, "xswitch:1": {}}`})
 
-	switches, covers, err := c.DiscoverComponents("CC20")
+	switches, covers, err := c.DiscoverComponents(t.Context(), "CC20")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +419,7 @@ func TestShellyGetConfigReadsNumberedComponents(t *testing.T) {
 		"script:1": {"id": 1}}`})
 
 	var got ShellyGetConfigResponse
-	if err := c.FetchData("/rpc/Shelly.GetConfig", &got); err != nil {
+	if err := c.FetchData(t.Context(), "/rpc/Shelly.GetConfig", &got); err != nil {
 		t.Fatal(err)
 	}
 	if got.Inputs["input:0"].Type != "switch" || got.Switches["switch:1"].AutoOffDelay != 1.5 || got.Sys.Device.MAC != "AABB" {
