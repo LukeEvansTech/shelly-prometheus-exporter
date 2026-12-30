@@ -1,6 +1,7 @@
 package ShellyGetStatus
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/LukeEvansTech/shelly-prometheus-exporter/client"
@@ -55,9 +56,9 @@ func RegisterShellyGetStatusMetrics() {
 
 // UpdateShellyStatusMetrics exports the reply only if it carries deviceMac. It
 // returns the switch and cover components the device has now.
-func UpdateShellyStatusMetrics(apiClient *client.APIClient, deviceMac string) (switchIDs, coverIDs []int, err error) {
+func UpdateShellyStatusMetrics(ctx context.Context, apiClient *client.APIClient, deviceMac string) (switchIDs, coverIDs []int, err error) {
 	var config client.ShellyGetStatusResponse
-	err = apiClient.FetchData("/rpc/Shelly.GetStatus", &config)
+	err = apiClient.FetchData(ctx, "/rpc/Shelly.GetStatus", &config)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error fetching config: %w", err)
 	}

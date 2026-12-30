@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -66,12 +67,13 @@ func NewAPIClient(baseURL, username, password string, timeout time.Duration) *AP
 // FetchData makes a GET request to the specified endpoint and parses the
 // response. When a password is configured and the device answers 401, it
 // answers the digest challenge and retries once. A reply longer than
-// maxResponseBytes is an error, and so is a redirect.
-func (c *APIClient) FetchData(endpoint string, result interface{}) error {
+// maxResponseBytes is an error, and so is a redirect. Cancelling ctx ends the
+// request.
+func (c *APIClient) FetchData(ctx context.Context, endpoint string, result interface{}) error {
 	url := fmt.Sprintf("http://%s%s", c.BaseURL, endpoint)
 	slog.Info("Fetching data", slog.String("url", url))
 
-	resp, err := c.do(endpoint, url)
+	resp, err := c.do(ctx, endpoint, url)
 	if err != nil {
 		slog.Error("Failed to fetch data", slog.String("url", url), slog.Any("error", err))
 		return fmt.Errorf("failed to fetch data from %s: %w", url, err)
@@ -88,7 +90,7 @@ func (c *APIClient) FetchData(endpoint string, result interface{}) error {
 			slog.Error("Digest auth failed", slog.String("url", url), slog.Any("error", err))
 			return fmt.Errorf("digest auth for %s: %w", url, err)
 		}
-		resp, err = c.do(endpoint, url)
+		resp, err = c.do(ctx, endpoint, url)
 		if err != nil {
 			slog.Error("Failed to fetch data", slog.String("url", url), slog.Any("error", err))
 			return fmt.Errorf("failed to fetch data from %s: %w", url, err)
@@ -129,8 +131,8 @@ func (c *APIClient) FetchData(endpoint string, result interface{}) error {
 
 // do issues a GET, attaching an Authorization header when a digest challenge
 // has already been cached.
-func (c *APIClient) do(endpoint, url string) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func (c *APIClient) do(ctx context.Context, endpoint, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -220,9 +222,9 @@ var componentKeyRe = regexp.MustCompile(`^(switch|cover):(\d+)$`)
 
 // DiscoverComponents fetches Shelly.GetStatus and returns the IDs of
 // switch and cover components after checking the identity in the same reply.
-func (c *APIClient) DiscoverComponents(pinned string) (switchIDs []int, coverIDs []int, err error) {
+func (c *APIClient) DiscoverComponents(ctx context.Context, pinned string) (switchIDs []int, coverIDs []int, err error) {
 	var raw map[string]json.RawMessage
-	if err := c.FetchData("/rpc/Shelly.GetStatus", &raw); err != nil {
+	if err := c.FetchData(ctx, "/rpc/Shelly.GetStatus", &raw); err != nil {
 		return nil, nil, fmt.Errorf("failed to discover components: %w", err)
 	}
 
