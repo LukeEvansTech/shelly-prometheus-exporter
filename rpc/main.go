@@ -69,6 +69,7 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 			dm.mu.Lock()
 			defer dm.mu.Unlock()
 			ShellyGetDeviceInfo.RemoveDeviceHost(device.Host)
+			pollStatus.remove(device.Host)
 			delete(dm.devices, device.Host)
 			maps.DeleteFunc(dm.macs, func(_, owner string) bool { return owner == device.Host })
 			close(worker.done)
@@ -103,6 +104,7 @@ func (dm *DeviceManager) RegisterDevice(device *DeviceConfig, updateInterval tim
 				if err != nil {
 					slog.Error("Error fetching metrics", slog.Any("error", err), slog.String("host", device.Host))
 				}
+				pollStatus.record(device.Host, err)
 			}
 		}
 	}()
@@ -114,11 +116,13 @@ func (dm *DeviceManager) identify(apiClient *client.APIClient, device *DeviceCon
 	info, err := ShellyGetDeviceInfo.FetchDeviceInfo(apiClient)
 	if err != nil {
 		slog.Error("Failed to identify device (unreachable), will retry", slog.Any("error", err), slog.String("host", device.Host))
+		pollStatus.record(device.Host, err)
 		return err
 	}
 
 	if err := dm.pinMac(device, info.Mac); err != nil {
 		slog.Error("Device identity refused, will retry", slog.Any("error", err), slog.String("host", device.Host))
+		pollStatus.record(device.Host, err)
 		return err
 	}
 	info.Mac = device.Mac
@@ -129,6 +133,7 @@ func (dm *DeviceManager) identify(apiClient *client.APIClient, device *DeviceCon
 	switchIDs, coverIDs, err := apiClient.DiscoverComponents(device.Mac)
 	if err != nil {
 		slog.Error("Failed to discover components, will retry", slog.Any("error", err), slog.String("host", device.Host))
+		pollStatus.record(device.Host, err)
 		return err
 	}
 

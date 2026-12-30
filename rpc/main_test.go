@@ -29,6 +29,7 @@ func TestMain(m *testing.M) {
 	SwitchGetStatus.RegisterSwitchGetStatusMetrics()
 	SwitchGetConfig.RegisterSwitchGetConfigMetrics()
 	WiFiGetStatus.RegisterWiFiGetStatusMetrics()
+	RegisterPollStatusMetrics()
 	os.Exit(m.Run())
 }
 
