@@ -1,6 +1,6 @@
 # shelly-prometheus-exporter
 
-![Version: 0.2.19](https://img.shields.io/badge/Version-0.2.19-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 0.4.1](https://img.shields.io/badge/AppVersion-0.4.1-informational?style=flat-square)
+![Version: 0.2.20](https://img.shields.io/badge/Version-0.2.20-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 0.5.0](https://img.shields.io/badge/AppVersion-0.5.0-informational?style=flat-square)
 
 A Helm chart for Kubernetes
 
@@ -60,7 +60,7 @@ kubectl create secret generic shelly-credentials --from-file=password="${PASSWOR
 
 ```yaml
 image:
-  tag: "0.4.1"
+  tag: "0.5.0"
 existingSecret: shelly-credentials
 shellyexporter:
   secretDevices:
@@ -71,7 +71,7 @@ When upgrading from 0.2.16, copy only your chosen devices to `shellyexporter.sec
 
 Without `existingSecret`, use `shellyexporter.devices` and leave `shellyexporter.secretDevices` empty. Fresh installs start with no targets.
 
-- Both shared and per-device credentials require exporter 0.4.0 or later. The default is 0.4.1. Use a semantic version for `image.tag` and an image with its own entrypoint.
+- Both shared and per-device credentials require exporter 0.4.0 or later. The default is 0.5.0. Use a semantic version for `image.tag` and an image with its own entrypoint.
 - The username is optional. Without a `username` key in the Secret, the exporter uses `admin`.
 - If your Secret has other key names, set `existingSecretKeys.username` and `existingSecretKeys.password`.
 - A nonempty `username` or `password` under `shellyexporter.secretDevices` overrides that field for the selected device.

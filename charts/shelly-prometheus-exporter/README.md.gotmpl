@@ -61,7 +61,7 @@ kubectl create secret generic shelly-credentials --from-file=password="${PASSWOR
 
 ```yaml
 image:
-  tag: "0.4.1"
+  tag: "0.5.0"
 existingSecret: shelly-credentials
 shellyexporter:
   secretDevices:
@@ -72,7 +72,7 @@ When upgrading from 0.2.16, copy only your chosen devices to `shellyexporter.sec
 
 Without `existingSecret`, use `shellyexporter.devices` and leave `shellyexporter.secretDevices` empty. Fresh installs start with no targets.
 
-- Both shared and per-device credentials require exporter 0.4.0 or later. The default is 0.4.1. Use a semantic version for `image.tag` and an image with its own entrypoint.
+- Both shared and per-device credentials require exporter 0.4.0 or later. The default is 0.5.0. Use a semantic version for `image.tag` and an image with its own entrypoint.
 - The username is optional. Without a `username` key in the Secret, the exporter uses `admin`.
 - If your Secret has other key names, set `existingSecretKeys.username` and `existingSecretKeys.password`.
 - A nonempty `username` or `password` under `shellyexporter.secretDevices` overrides that field for the selected device.
