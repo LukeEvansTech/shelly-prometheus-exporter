@@ -221,7 +221,7 @@ jobs:
           }
 
           plain=$(render_config)
-          verify_image 0.4.1 <<< "$plain"
+          verify_image 0.5.0 <<< "$plain"
           jq -e '.Secret == null and .ConfigMap != null and
             .pod.spec.volumes[0].configMap.name == .ConfigMap.metadata.name and
             .pod.spec.containers[0].env == null and
@@ -233,9 +233,9 @@ jobs:
           jq -n '{existingSecret:"shared", existingSecretKeys:{username:"user", password:"pass"},
             shellyexporter:{secretDevices:[{host:"one"},{host:"two"}]}}' > "$shared"
           default_inline=$(render_config "${inline[@]}")
-          verify_image 0.4.1 <<< "$default_inline"
+          verify_image 0.5.0 <<< "$default_inline"
           verify_inline "$default_inline"
-          for tag in 0.4.0 0.4.1; do
+          for tag in 0.4.0 0.4.1 0.5.0; do
             before=$(render_config -f "$shared" --set-string image.tag="$tag")
             verify_image "$tag" <<< "$before"
             verify_shared <<< "$before"
@@ -250,7 +250,7 @@ jobs:
           done
 
           mixed=$(render_config -f "$shared" --set-json "shellyexporter.secretDevices=$devices")
-          verify_image 0.4.1 <<< "$mixed"
+          verify_image 0.5.0 <<< "$mixed"
           verify_shared <<< "$mixed"
           verify_inline "$mixed"
           require_failure "require exporter" -f "$shared" --set-string image.tag=0.2.6
