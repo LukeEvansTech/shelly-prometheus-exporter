@@ -23,3 +23,6 @@ jobs:
     uses: LukeEvansTech/shared-workflows/.github/workflows/security-scans.yml@7cff7f10a7374912ddfc5019a77cc7dc9f2392df # v1
     with:
       checkov-frameworks: github_actions,dockerfile,kubernetes,helm
+      # A scratch image has no shell for a HEALTHCHECK. The rest are for whoever installs the chart to
+      # choose: namespace, network policy, CPU, digest and pull policy.
+      checkov-skip-check: CKV_GIT_1,CKV_GIT_3,CKV_GIT_5,CKV_GIT_6,CKV_DOCKER_2,CKV_K8S_10,CKV_K8S_11,CKV_K8S_15,CKV_K8S_21,CKV_K8S_43,CKV2_K8S_6
