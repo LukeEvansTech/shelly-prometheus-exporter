@@ -15,4 +15,6 @@ WORKDIR /
 
 COPY --from=build /app/shelly-prometheus-exporter .
 
+USER 65532:65532
+
 ENTRYPOINT ["/shelly-prometheus-exporter"]

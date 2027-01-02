@@ -62,8 +62,8 @@ serviceMonitor:
 serviceAccount:
   # -- Specifies whether a service account should be created
   create: true
-  # -- Automatically mount a ServiceAccount's API credentials?
-  automount: true
+  # -- Automatically mount a ServiceAccount's API credentials? The exporter does not use them.
+  automount: false
   # -- Annotations to add to the service account
   annotations: {}
   # -- The name of the service account to use.
@@ -74,16 +74,20 @@ podAnnotations: {}
 
 podLabels: {}
 
-podSecurityContext: {}
-  # fsGroup: 2000
+# The exporter writes no files and needs no privileges. To drop a default, set its key to null.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
 
-securityContext: {}
-  # capabilities:
-  #   drop:
-  #   - ALL
-  # readOnlyRootFilesystem: true
-  # runAsNonRoot: true
-  # runAsUser: 1000
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 service:
   type: ClusterIP

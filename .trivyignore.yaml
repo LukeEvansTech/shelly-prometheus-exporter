@@ -1,0 +1,7 @@
+---
+# Accepted findings.
+misconfigurations:
+  - id: KSV-0125
+    statement: >-
+      Not used here. The check trusts only the scanner's built-in list of cloud registries, which
+      leaves out ghcr.io, where this image is published.
